@@ -11,6 +11,7 @@ struct ExperimentOptions {
     int runs{30};
     std::uint32_t baseSeed{20261207U};
     std::filesystem::path outputDirectory{"results"};
+    bool dynamic{false};
 };
 
 class ExperimentRunner {

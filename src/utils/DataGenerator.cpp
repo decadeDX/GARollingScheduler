@@ -7,6 +7,25 @@
 
 namespace npsa {
 
+std::vector<Order> DataGenerator::generateDynamicOrders(
+    const Config& config,
+    const std::uint32_t seed) {
+    auto orders = generateOrders(config, seed);
+    std::seed_seq sequence{seed, 1U};
+    std::mt19937 random(sequence);
+    std::uniform_int_distribution<int> dueDays(1, 3);
+    std::uniform_real_distribution<double> offset(0.01, config.hoursPerDay - 0.01);
+    // 首日约三分之一，余单分四批到达。交期仅在生成合同时确定一次。
+    const int first = (config.orderCount + 2) / 3;
+    for (auto& order : orders) {
+        const int day = order.id < first ? 0 : 1 + (order.id - first) % 4;
+        order.releaseTime = day * config.hoursPerDay;
+        order.arrivalTime = order.releaseTime - offset(random);
+        order.dueTime = order.releaseTime + dueDays(random) * config.hoursPerDay;
+    }
+    return orders;
+}
+
 std::vector<Order> DataGenerator::generateOrders(
     const Config& config,
     const std::uint32_t seed) {

@@ -5,11 +5,23 @@
 
 #include "model/ExperimentRecord.h"
 #include "model/Order.h"
+#include "scheduler/RollingScheduler.h"
 
 namespace npsa {
 
+struct RollingRecord {
+    std::string experiment;
+    int run{};
+    std::uint32_t seed{};
+    RollingResult result;
+};
+
 class ResultWriter {
 public:
+    static void writeRolling(
+        const std::filesystem::path& outputDirectory,
+        const std::vector<RollingRecord>& records);
+
     static void writeAll(
         const std::filesystem::path& outputDirectory,
         const std::vector<Order>& orders,

@@ -7,6 +7,7 @@
 #include "model/Config.h"
 #include "model/Order.h"
 #include "model/Schedule.h"
+#include "model/SchedulingState.h"
 
 namespace npsa {
 
@@ -32,7 +33,11 @@ struct EvaluationResult {
 
 class ScheduleEvaluator {
 public:
-    explicit ScheduleEvaluator(const Config& config);
+    explicit ScheduleEvaluator(const Config& config, SchedulingState state = {});
+
+    [[nodiscard]] EvaluationResult settle(
+        const std::vector<Order>& orders,
+        const std::vector<OrderTiming>& executed) const;
 
     [[nodiscard]] EvaluationResult evaluate(
         const Schedule& schedule,
@@ -56,12 +61,16 @@ private:
         const Schedule& schedule,
         const std::vector<Order>& orders,
         bool requireAllOrders) const;
+    void accountOrder(EvaluationResult& result, const Order& order, const OrderTiming& timing) const;
+    void finalize(EvaluationResult& result, const std::vector<ProcessingInterval>& intervals,
+                  std::size_t scheduledCount) const;
     [[nodiscard]] double alignToSwitchBoundary(double time) const;
     [[nodiscard]] double calculateLaborCost(
         const std::vector<ProcessingInterval>& processingIntervals,
         double& overtimeHours) const;
 
     const Config& config_;
+    SchedulingState state_;
 };
 
 }  // namespace npsa

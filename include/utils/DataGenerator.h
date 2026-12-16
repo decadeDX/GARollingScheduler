@@ -10,6 +10,10 @@ namespace npsa {
 
 class DataGenerator {
 public:
+    [[nodiscard]] static std::vector<Order> generateDynamicOrders(
+        const Config& config,
+        std::uint32_t seed);
+
     [[nodiscard]] static std::vector<Order> generateOrders(
         const Config& config,
         std::uint32_t seed);

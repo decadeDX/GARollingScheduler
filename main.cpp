@@ -40,8 +40,11 @@ int main(int argc, char* argv[]) {
                 options.baseSeed = parseSeed(argv[++index]);
             } else if (argument == "--output" && index + 1 < argc) {
                 options.outputDirectory = argv[++index];
+            } else if (argument == "--dynamic") {
+                options.dynamic = true;
             } else if (argument == "--help") {
-                std::cout << "Usage: NPSA [--runs N] [--seed N] [--output DIRECTORY]\n";
+                std::cout << "Usage: NPSA [--dynamic] [--runs N] [--seed N] [--output DIRECTORY]\n"
+                          << "Dynamic results are written under DIRECTORY/dynamic.\n";
                 return 0;
             } else {
                 throw std::invalid_argument("Unknown or incomplete option: " + std::string(argument));

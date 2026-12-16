@@ -1,5 +1,7 @@
 #include "utils/ResultWriter.h"
 
+#include <algorithm>
+#include <array>
 #include <fstream>
 #include <iomanip>
 #include <stdexcept>
@@ -19,6 +21,74 @@ std::ofstream openOutput(const std::filesystem::path& path) {
 }
 
 }  // namespace
+
+void ResultWriter::writeRolling(
+    const std::filesystem::path& outputDirectory,
+    const std::vector<RollingRecord>& records) {
+    if (records.empty()) {
+        return;
+    }
+    std::filesystem::create_directories(outputDirectory);
+    writeOrders(outputDirectory / "orders.csv", records.front().result.orders);
+    auto summary = openOutput(outputDirectory / "summary.csv");
+    auto schedules = openOutput(outputDirectory / "schedules.csv");
+    auto daily = openOutput(outputDirectory / "daily_summary.csv");
+    auto snapshots = openOutput(outputDirectory / "daily_schedules.csv");
+    auto convergence = openOutput(outputDirectory / "convergence.csv");
+    summary << "experiment,run,seed,final_profit,late_orders,late_rate,overtime_hours,"
+               "line_1_load,line_2_load,line_3_load,revenue,production_cost,labor_cost,penalty\n";
+    schedules << "experiment,run,order_id,product_type,line,position,start_time,completion_time,"
+                 "due_time,late\n";
+    daily << "experiment,run,time,new_orders,backlog,processing,completed,optimized_orders\n";
+    snapshots << "experiment,run,time,order_id,status_before,frozen,line,start_time,completion_time\n";
+    convergence << "experiment,run,time,iteration,forecast_profit\n";
+    constexpr std::array names{"Pending", "Scheduled", "Processing", "Completed"};
+    for (const auto& record : records) {
+        const auto& [orders, days, actual] = record.result;
+        const auto prefix = record.experiment + "," + std::to_string(record.run) + ",";
+        summary << prefix << record.seed << ',' << actual.profit << ',' << actual.lateOrderCount
+                << ',' << actual.lateOrderRate << ',' << actual.overtimeHours;
+        for (const double load : actual.lineLoads) {
+            summary << ',' << load;
+        }
+        summary << ',' << actual.revenue << ',' << actual.productionCost << ','
+                << actual.laborCost << ',' << actual.penalty << '\n';
+        for (const auto& day : days) {
+            std::array<int, names.size()> counts{};
+            for (std::size_t i = 0; i < day.timings.size(); ++i) {
+                const auto& timing = day.timings[i];
+                const auto status = static_cast<std::size_t>(day.before[i]);
+                ++counts[status];
+                const bool frozen = day.before[i] == OrderStatus::Completed
+                    || day.before[i] == OrderStatus::Processing;
+                snapshots << prefix << day.time << ',' << orders[i].id << ',' << names[status]
+                          << ',' << frozen << ',' << timing.productionLine + 1 << ','
+                          << timing.startTime << ',' << timing.completionTime << '\n';
+            }
+            daily << prefix << day.time << ',' << counts[0] << ',' << counts[1] << ','
+                  << counts[2] << ',' << counts[3] << ',' << counts[0] + counts[1] << '\n';
+            for (std::size_t i = 0; i < day.convergence.size(); ++i) {
+                convergence << prefix << day.time << ',' << i << ',' << day.convergence[i] << '\n';
+            }
+        }
+        for (int line = 0; line < Schedule::kLineCount; ++line) {
+            std::vector<std::size_t> indices;
+            for (std::size_t i = 0; i < orders.size(); ++i) {
+                if (actual.orderTimings[i].productionLine == line) {
+                    indices.push_back(i);
+                }
+            }
+            std::ranges::sort(indices, {}, [&](const auto i) { return actual.orderTimings[i].startTime; });
+            int position = 0;
+            for (const auto i : indices) {
+                const auto& timing = actual.orderTimings[i];
+                schedules << prefix << orders[i].id << ',' << orders[i].productType + 1 << ','
+                          << line + 1 << ',' << ++position << ',' << timing.startTime << ','
+                          << timing.completionTime << ',' << orders[i].dueTime << ',' << timing.late << '\n';
+            }
+        }
+    }
+}
 
 void ResultWriter::writeAll(
     const std::filesystem::path& outputDirectory,

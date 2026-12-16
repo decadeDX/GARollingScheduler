@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <stdexcept>
 #include <utility>
@@ -11,6 +13,8 @@ namespace npsa {
 
 class OrderManager {
 public:
+    OrderManager() = default;
+
     explicit OrderManager(std::vector<Order> orders) : orders_(std::move(orders)) {
         for (std::size_t index = 0; index < orders_.size(); ++index) {
             if (orders_[index].id != static_cast<int>(index)) {
@@ -24,7 +28,20 @@ public:
     }
 
     [[nodiscard]] const Order& orderById(const int orderId) const {
-        return orders_.at(static_cast<std::size_t>(orderId));
+        const auto it = std::ranges::find(orders_, orderId, &Order::id);
+        if (it == orders_.end()) {
+            throw std::out_of_range("Unknown order ID");
+        }
+        return *it;
+    }
+
+    // 动态订单按到达顺序入池，合同编号无需连续，交期不随重排改变。
+    void addOrder(Order order, const double hoursPerDay) {
+        if (order.id < 0 || std::ranges::find(orders_, order.id, &Order::id) != orders_.end()) {
+            throw std::invalid_argument("Invalid or duplicate order ID");
+        }
+        order.releaseTime = std::max(0.0, std::ceil(order.arrivalTime / hoursPerDay)) * hoursPerDay;
+        orders_.push_back(order);
     }
 
 private:

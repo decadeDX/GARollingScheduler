@@ -1,10 +1,7 @@
 #include "experiment/ExperimentRunner.h"
 
-#include <algorithm>
 #include <chrono>
 #include <iostream>
-#include <numeric>
-#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,8 +10,10 @@
 #include "evaluator/ScheduleEvaluator.h"
 #include "initializer/GAInitializer.h"
 #include "initializer/GreedyInitializer.h"
+#include "initializer/RandomInitializer.h"
 #include "model/ExperimentRecord.h"
 #include "model/OrderManager.h"
+#include "scheduler/RollingScheduler.h"
 #include "utils/DataGenerator.h"
 #include "utils/ResultWriter.h"
 
@@ -25,20 +24,6 @@ using Clock = std::chrono::steady_clock;
 
 double elapsedMilliseconds(const Clock::time_point start, const Clock::time_point end) {
     return std::chrono::duration<double, std::milli>(end - start).count();
-}
-
-Schedule generateRandomSchedule(const std::size_t orderCount, const std::uint32_t seed) {
-    std::mt19937 random(seed);
-    std::vector<int> permutation(orderCount);
-    std::iota(permutation.begin(), permutation.end(), 0);
-    std::shuffle(permutation.begin(), permutation.end(), random);
-
-    std::uniform_int_distribution<int> lineDistribution(0, Schedule::kLineCount - 1);
-    Schedule schedule;
-    for (const int orderId : permutation) {
-        schedule.lines[lineDistribution(random)].push_back(orderId);
-    }
-    return schedule;
 }
 
 ExperimentRecord createWithoutNpsa(
@@ -96,11 +81,40 @@ void printRecord(const ExperimentRecord& record) {
               << " neighbors=" << record.neighborEvaluations << '\n';
 }
 
+void runDynamic(const Config& config, const ExperimentOptions& options) {
+    const auto events = DataGenerator::generateDynamicOrders(config, options.baseSeed);
+    const RollingScheduler scheduler(config);
+    const std::pair<Strategy, const char*> experiments[] = {
+        {Strategy::Greedy, "E1_Global_Greedy"},
+        {Strategy::Ga, "E2_GA"},
+        {Strategy::GreedyNpsa, "E3_Global_Greedy_NPSA"},
+        {Strategy::GaNpsa, "E4_GA_NPSA"},
+        {Strategy::RandomNpsa, "E5_Random_NPSA"}
+    };
+    std::vector<RollingRecord> records;
+    for (int run = 0; run < options.runs; ++run) {
+        const auto seed = options.baseSeed + static_cast<std::uint32_t>(run);
+        for (const auto& [strategy, name] : experiments) {
+            records.push_back({name, run + 1, seed, scheduler.run(events, strategy, seed)});
+            std::cout << name << " run=" << run + 1
+                      << " actual=" << records.back().result.actual.profit << '\n';
+        }
+    }
+    const auto directory = options.outputDirectory / "dynamic";
+    ResultWriter::writeRolling(directory, records);
+    std::cout << "Results written to " << directory.string() << '\n';
+}
+
 }  // namespace
 
 ExperimentRunner::ExperimentRunner(Config config) : config_(std::move(config)) {}
 
 void ExperimentRunner::run(const ExperimentOptions& options) const {
+    if (options.dynamic) {
+        runDynamic(config_, options);
+        return;
+    }
+
     const OrderManager orderManager(DataGenerator::generateOrders(config_, options.baseSeed));
     const auto& orders = orderManager.orders();
     const ScheduleEvaluator evaluator(config_);

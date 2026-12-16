@@ -12,7 +12,8 @@ constexpr double kEpsilon = 1e-9;
 
 }  // namespace
 
-ScheduleEvaluator::ScheduleEvaluator(const Config& config) : config_(config) {}
+ScheduleEvaluator::ScheduleEvaluator(const Config& config, const SchedulingState state)
+    : config_(config), state_(state) {}
 
 EvaluationResult ScheduleEvaluator::evaluate(
     const Schedule& schedule,
@@ -59,14 +60,20 @@ EvaluationResult ScheduleEvaluator::evaluateImpl(
     std::vector<ProcessingInterval> processingIntervals;
 
     for (int lineIndex = 0; lineIndex < Schedule::kLineCount; ++lineIndex) {
-        double previousCompletion = 0.0;
-        int previousProduct = -1;
+        const auto& line = state_.lines[lineIndex];
+        double previousCompletion = std::max(state_.currentTime, line.availableTime);
+        int previousProduct = line.previousProduct;
+        // 在制单只带入本轮以后占用的工时，不重复计入销售额、成本和罚款。
+        if (line.processingOrderId != -1 && previousCompletion > state_.currentTime) {
+            processingIntervals.push_back({lineIndex, state_.currentTime, previousCompletion});
+            result.lineLoads[lineIndex] += previousCompletion - state_.currentTime;
+        }
         for (const int orderId : schedule.lines[lineIndex]) {
             const auto& order = orders[orderId];
             double startTime = std::max(previousCompletion, order.releaseTime);
 
             /*
-             * 首个订单无需产品切换；后续仅在产品类型变化时等待到全局四小时边界。
+             * 无前序产品时无需切换；跨日也要根据前序产品判断是否等待四小时边界。
              * 等待时间不属于实际加工时间，因此不会进入生产线负载和工资计算。
              */
             if (previousProduct != -1 && previousProduct != order.productType) {
@@ -76,31 +83,63 @@ EvaluationResult ScheduleEvaluator::evaluateImpl(
             const double completionTime = startTime + order.processingTime;
             const bool isLate = completionTime > order.dueTime + kEpsilon;
             result.orderTimings[orderId] = {startTime, completionTime, isLate, lineIndex};
-            result.lineLoads[lineIndex] += order.processingTime;
+            accountOrder(result, order, result.orderTimings[orderId]);
             processingIntervals.push_back({lineIndex, startTime, completionTime});
-
-            const double orderAmount = order.quantity * order.unitSalePrice;
-            result.revenue += orderAmount;
-            result.productionCost += order.quantity * order.unitProductionCost;
-            if (isLate) {
-                ++result.lateOrderCount;
-                result.penalty += orderAmount * config_.latePenaltyRate;
-            }
             previousCompletion = completionTime;
             previousProduct = order.productType;
         }
     }
 
-    result.laborCost = calculateLaborCost(processingIntervals, result.overtimeHours);
-    result.profit = result.revenue - result.productionCost - result.laborCost - result.penalty;
     std::size_t scheduledCount = 0;
     for (const auto& line : schedule.lines) {
         scheduledCount += line.size();
     }
+    finalize(result, processingIntervals, scheduledCount);
+    return result;
+}
+
+EvaluationResult ScheduleEvaluator::settle(
+    const std::vector<Order>& orders,
+    const std::vector<OrderTiming>& executed) const {
+    if (orders.size() != executed.size()) {
+        throw std::invalid_argument("Missing execution records");
+    }
+    EvaluationResult result;
+    result.orderTimings = executed;
+    std::vector<ProcessingInterval> intervals;
+    for (std::size_t i = 0; i < orders.size(); ++i) {
+        auto& timing = result.orderTimings[i];
+        if (timing.productionLine < 0 || timing.productionLine >= Schedule::kLineCount) {
+            throw std::invalid_argument("Order has no valid execution line");
+        }
+        timing.late = timing.completionTime > orders[i].dueTime + kEpsilon;
+        accountOrder(result, orders[i], timing);
+        intervals.push_back({timing.productionLine, timing.startTime, timing.completionTime});
+    }
+    finalize(result, intervals, orders.size());
+    return result;
+}
+
+void ScheduleEvaluator::accountOrder(
+    EvaluationResult& result, const Order& order, const OrderTiming& timing) const {
+    result.lineLoads[timing.productionLine] += order.processingTime;
+    const double orderAmount = order.quantity * order.unitSalePrice;
+    result.revenue += orderAmount;
+    result.productionCost += order.quantity * order.unitProductionCost;
+    if (timing.late) {
+        ++result.lateOrderCount;
+        result.penalty += orderAmount * config_.latePenaltyRate;
+    }
+}
+
+void ScheduleEvaluator::finalize(
+    EvaluationResult& result, const std::vector<ProcessingInterval>& intervals,
+    const std::size_t scheduledCount) const {
+    result.laborCost = calculateLaborCost(intervals, result.overtimeHours);
+    result.profit = result.revenue - result.productionCost - result.laborCost - result.penalty;
     result.lateOrderRate = scheduledCount == 0
         ? 0.0
         : static_cast<double>(result.lateOrderCount) / static_cast<double>(scheduledCount);
-    return result;
 }
 
 double ScheduleEvaluator::alignToSwitchBoundary(const double time) const {

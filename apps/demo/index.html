@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>生产排程 · GA + NPSA</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172f39;--dim:#536c75;--rule:#dce4e6;--teal:#006e64;--paper:white}
+body{margin:0;background:#f1f5f5;color:var(--ink);font:15px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1160px,94%);margin:0 auto;padding:24px 0}
+header,.row,.legend,.controls,.head{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+h1,h2,p{margin:0}
+h1{font-size:24px;letter-spacing:1px}
+h2{font-size:18px}
+small,.meta,.note{font-size:13px;color:var(--dim)}
+.logo{background:var(--teal);padding:9px;border-radius:12px;color:white}
+button,select{font:inherit;color:inherit;border:1px solid #cbd8da;background:white;border-radius:8px;padding:8px 15px;cursor:pointer}
+button:focus-visible,select:focus-visible{outline:3px solid #e09932;outline-offset:3px}
+button:hover:enabled,select:hover{border-color:var(--teal)}
+button:disabled{opacity:.45;cursor:default}
+#next{background:var(--teal);color:white;border-color:var(--teal)}
+#next:hover{background:#00594f}
+.controls{gap:8px}
+#days{font-weight:600}
+#simulate{margin-top:16px;padding:12px 18px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#e2eeec;border-radius:12px}
+#simulate label{font-size:14px;font-weight:600}
+#simulate input{width:128px;font:inherit;font-weight:400;color:var(--ink);padding:8px;border:1px solid #b8ccca;border-radius:7px;margin-left:6px}
+#simulate #count{width:80px}
+#run{background:var(--teal);color:white;border-color:var(--teal)}
+#message{flex:1;min-width:130px;font-size:14px;color:var(--teal)}
+#message.error{color:#9b3019}
+#exit{background:none;border:0;padding:0 6px;text-decoration:underline}
+#settle{color:var(--teal);background:none;border:0;padding:3px 0;margin-left:auto;font-weight:600}
+#settle:hover{text-decoration:underline}
+.metrics,.panel{background:var(--paper);border:1px solid var(--rule);border-radius:15px;margin-top:18px}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);padding:20px 0}
+.metric{padding:0 25px;border-left:1px solid var(--rule)}
+.metric:first-child{border:0}
+.metric b{display:block;font-size:clamp(24px,2.8vw,36px);line-height:1.25;margin-top:3px}
+.metric:first-child b{color:var(--teal)}
+.metric span{color:var(--dim);font-size:14px}
+.panel{padding:22px 26px}
+.legend{font-size:13px;gap:16px;color:var(--dim)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:12px;height:12px;border-radius:3px}
+.a{background:#087e70}.b{background:#4667b0}.c{background:#ac5b20}
+.lock{background-image:repeating-linear-gradient(125deg,transparent 0 5px,#ffffff40 5px 8px)}
+.legend .lock{background-color:#48616c}
+#chart{margin:24px 12px 18px 0}
+.track{display:grid;grid-template-columns:86px 1fr;align-items:center;gap:10px}
+.label{font-weight:600}
+.axis{position:relative;height:27px;color:var(--dim);font-size:13px}
+.axis span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.axis span:first-child{transform:none}
+.axis span:last-child{transform:translateX(-100%)}
+.lane{height:66px;position:relative;background:#f2f5f6;border-bottom:1px solid white}
+.tick{height:100%;position:absolute;border-left:1px dashed #c4d2d6;pointer-events:none}
+.bar{position:absolute;top:9px;height:48px;padding:0;border:1px solid var(--paper);border-radius:6px;color:white;container-type:inline-size;overflow:hidden;font:600 14px/1.3 "Segoe UI",sans-serif}
+.bar:hover,.bar[aria-pressed=true]{box-shadow:inset 0 0 0 2px #ffffff,0 0 0 2px var(--ink);z-index:2}
+.bar[aria-pressed=true]{border-color:var(--ink)}
+@container (width < 39px){.bar span{display:none}}
+#round{border-top:1px solid var(--rule);padding-top:15px;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;font-size:14px}
+#round b{color:var(--teal);font-size:16px}
+#detail{display:flex;align-items:center;flex-wrap:wrap;gap:12px 26px;margin-top:18px;background:#e2eeec;padding:16px 20px;border-radius:12px}
+#detail b{display:block;font-weight:600;font-size:15px}
+#ordersList{max-width:100%;font-weight:600}
+#status{margin-left:auto;color:var(--teal);font-weight:600}
+footer{margin-top:14px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+[hidden]{display:none!important}
+@media(min-width:791px) and (max-height:760px){
+ main{padding:10px 0}.metrics,.panel,#detail,#simulate{margin-top:10px}
+ #simulate{padding:8px 14px}
+ .metrics{padding:12px 0}.panel{padding:16px 22px}#chart{margin:16px 8px 12px 0}
+ #detail{padding:12px 16px}footer{margin-top:10px}
+}
+@media(max-width:790px){
+ main{padding:14px 0}.panel{padding:16px 12px}.metric{padding:0 12px}
+ .metrics{padding:14px 0;grid-template-columns:repeat(2,1fr);row-gap:12px}
+ .metric:nth-child(3){border:0}.track{grid-template-columns:54px 1fr;gap:5px}
+ .label,.axis,.legend,.metric span{font-size:12px}.legend{gap:10px}#chart{margin-right:0}
+ #detail{gap:10px 16px;padding:14px}#status{margin-left:0}
+ #detail b{font-size:14px}.controls{gap:5px}button,select{padding:8px}
+ #simulate{gap:10px;padding:12px}#simulate input{margin:4px 0 0;display:block}
+ #message{flex-basis:100%}
+ .axis .minor{display:none}h1{font-size:21px}.metric b{font-size:22px}
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="head">
+      <svg class="logo" width="46" height="46" viewBox="0 0 28 28" aria-hidden="true">
+        <path d="M3 5h9m5 0h7M3 14h5m5 0h11M3 23h15m5 0h1" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+      </svg>
+      <div><h1>生产线滚动排程</h1><p class="meta">GA + NPSA　/　每日 08:00 更新计划</p></div>
+    </div>
+    <nav class="controls" id="navigation" aria-label="切换计划日" hidden>
+      <button id="prev">上一天</button>
+      <select id="days" aria-label="计划日"></select>
+      <button id="next">下一天 →</button>
+    </nav>
+  </header>
+  <form id="simulate" hidden>
+    <label>订单数量<input id="count" type="number" min="1" max="300" value="90" required></label>
+    <label>随机种子<input id="seedInput" type="number" min="0" max="4294967295" value="20261207" required></label>
+    <div class="controls">
+      <button id="run" type="submit">运行调度</button>
+      <button id="random" type="button">随机运行</button>
+    </div>
+    <span id="message" role="status"></span>
+    <button id="exit" type="button">退出演示</button>
+  </form>
+  <div id="results" hidden>
+  <div id="metrics" class="metrics" aria-live="polite"></div>
+  <section class="panel">
+    <div class="row">
+      <h2 id="caption"></h2>
+      <div class="legend">
+        <span><i class="a"></i>产品 A</span><span><i class="b"></i>产品 B</span><span><i class="c"></i>产品 C</span>
+        <span id="locked"><i class="lock"></i>在制锁定</span>
+      </div>
+    </div>
+    <div id="chart"></div>
+    <div id="round"></div>
+  </section>
+  <section id="detail">
+    <select id="ordersList" aria-label="查看订单"></select>
+    <div id="spec"></div><div id="prior"></div><div id="current"></div><div id="status" aria-live="polite"></div>
+  </section>
+  <footer class="note"><span id="hint"></span><span id="seed"></span></footer>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+let orders, days, plans, total, last
+const money = n => n.toLocaleString('zh-CN',{maximumFractionDigits:2})
+const nameOf = id => '#' + String(id).padStart(2,'0')
+const product = id => 'ABC'[orders.get(id).product_type-1]
+const dayName = i => i===last ? '最终结算' : '第 '+(i+1)+' 天'
+function clock(t) {
+  const min = Math.round((t+8)*60)
+  const pad = n => String(n).padStart(2,'0')
+  return '第'+(1+Math.floor(min/1440))+'天 '+pad(Math.floor(min/60)%24)+':'+pad(min%60)
+}
+let index = 0
+const previous = j => plans[index-1]?.get(j.order_id)
+function changed(j) {
+  const p = previous(j)
+  return p && (p.line!==j.line || p.start_time!==j.start_time)
+}
+function describe(j) {
+  if (index===last) return j.completion_time > orders.get(j.order_id).due_time ? '延期交付' : '按期交付'
+  if (j.status_before==='Pending') return '新增订单'
+  if (j.frozen) return '在制锁定'
+  return changed(j) ? '旧单已调整' : '旧单未变'
+}
+function inspect(id) {
+  const j = plans[index].get(id), o = orders.get(id), prev = previous(j)
+  $('ordersList').value = id
+  for (const bar of document.querySelectorAll('.bar')) bar.setAttribute('aria-pressed',String(+bar.dataset.id===id))
+  const field = (label,text) => `<small>${label}</small><b>${text}</b>`
+  $('spec').innerHTML = field('订单信息',`产品 ${product(id)} · ${o.quantity} 件`)
+  $('prior').innerHTML = prev && index!==last
+    ? field('原计划开工',`${prev.line} 号线 · ${clock(prev.start_time)}`)
+    : field('合同截止',clock(o.due_time))
+  $('current').innerHTML = field((index===last?'实际':'本轮计划')+' · '+j.line+' 号线',clock(j.start_time)+' — '+clock(j.completion_time))
+  $('status').textContent = describe(j) + (index!==last && j.start_time>=days[index].time+24 ? ' · 后续计划日' : '')
+}
+function show(i) {
+  index = i
+  const day = days[i], done = i===last
+  $('days').value = i
+  $('prev').disabled = !i
+  $('next').textContent = done ? '返回首日' : i===last-1 ? '查看结算 →' : '下一天 →'
+  const metrics = done ? [['实际利润（元）',total.final_profit],['销售收入（元）',total.revenue],
+    ['生产成本（元）',total.production_cost],['工资及罚款（元）',total.labor_cost+total.penalty]]
+    : [['新增订单',day.new_orders],['未开工旧单',day.backlog],['正在加工',day.processing],['累计完工',day.completed]]
+  $('metrics').innerHTML = metrics.map(([label,value])=>`<div class="metric"><span>${label}</span><b>${money(value)}</b></div>`).join('')
+  const jobs = [...plans[i].values()].filter(j=>done || j.status_before!=='Completed').sort((a,b)=>a.start_time-b.start_time)
+  const start = done ? 0 : day.time
+  const end = done ? day.time : day.time+24
+  const visible = jobs.filter(j=>j.start_time<end && j.completion_time>start)
+  const percent = t => 100*(Math.max(start,Math.min(t,end))-start)/(end-start)
+  const ticks = done ? Array.from({length:last+1},(_,n)=>n*24) : [0,4,8,12,16,20,24]
+  const times = ticks.map((t,k) => {
+    const minor = k%2 && k!==ticks.length-1 || done && k===ticks.length-2 && k>0
+    if (done && last>12 && k!==last && (k%Math.ceil(last/10) || k===last-1)) return ''
+    const label = done ? 'D'+(k+1) : ['08:00','12:00','16:00','20:00','00:00','04:00','次日 08:00'][k]
+    return `<span class="${minor?'minor':''}" style="left:${100*t/(end-start)}%">${label}</span>`
+  }).join('')
+  $('caption').textContent = done ? '全部订单 · 实际加工记录' : dayName(i)+' · 未来 24 小时'
+  $('locked').hidden = done
+  $('chart').innerHTML = `<div class="track"><div></div><div class="axis">${times}</div></div>`
+  for (const line of [1,2,3]) {
+    const grid = ticks.map(t=>`<i class="tick" style="left:${100*t/(end-start)}%"></i>`).join('')
+    const bars = visible.filter(j=>j.line===line).map(j=>{
+      const id=j.order_id, left=percent(j.start_time), width=percent(j.completion_time)-left
+      const title = `订单 ${nameOf(id)} · 产品 ${product(id)} · ${describe(j)} · ${clock(j.start_time)} — ${clock(j.completion_time)}`
+      return `<button class="bar ${product(id).toLowerCase()} ${!done && j.frozen?'lock':''}" style="left:${left}%;width:${width}%" data-id="${id}" aria-label="${title}" title="${title}"><span>${nameOf(id)}</span></button>`
+    }).join('')
+    $('chart').insertAdjacentHTML('beforeend',`<div class="track"><div class="label">${line} 号线</div><div class="lane">${grid}${bars}</div></div>`)
+  }
+  const moved = jobs.filter(j=>j.status_before==='Scheduled' && changed(j)).length
+  $('round').innerHTML = done
+    ? `<b>${day.completed} 单全部完成</b><span>延期 ${total.late_orders} 单　·　工资 ${money(total.labor_cost)} 元　·　罚款 ${money(total.penalty)} 元</span>`
+    : `<b>本轮优化 ${day.optimized_orders} 单</b><span>${day.new_orders} 笔新单 + ${day.backlog} 笔旧单。${day.backlog?'其中 '+moved+' 笔旧单更换产线或调整开工时间。':''}${day.processing?day.processing+' 笔在制单继续加工。':''}</span>`
+  if (!done) {
+    $('round').insertAdjacentHTML('beforeend','<button id="settle">查看最终结算 →</button>')
+    $('settle').onclick = () => show(last)
+  }
+  $('ordersList').innerHTML = jobs.map(j=>`<option value="${j.order_id}">订单 ${nameOf(j.order_id)} · ${j.line} 号线</option>`).join('')
+  $('detail').hidden = !jobs.length
+  const focus = visible.find(j=>!j.frozen && changed(j)) || visible[0] || jobs[0]
+  if(focus) inspect(focus.order_id)
+  $('hint').textContent = done ? 'D1 为首日 08:00，按实际执行记录统一结算。' : '点击色块查看订单。图中仅展示本计划日，空白表示未加工。'
+}
+$('chart').onclick = event => {
+  const bar = event.target.closest('.bar')
+  if(bar) inspect(+bar.dataset.id)
+}
+$('ordersList').onchange = event => inspect(+event.target.value)
+$('days').onchange = event => show(+event.target.value)
+$('prev').onclick = () => show(index-1)
+$('next').onclick = () => show(index===last?0:index+1)
+// 服务端只发送本轮可见的订单快照，状态统计和图中所选日期保持一致。
+function displayRun(data) {
+  orders = new Map(data.orders.map(([order_id,product_type,quantity,due_time]) =>
+    [order_id,{order_id,product_type,quantity,due_time}]))
+  plans = []
+  days = data.days.map((list,i) => {
+    const plan = new Map()
+    plans.push(plan)
+    const counts = {Pending:0,Scheduled:0,Processing:0,Completed:0}
+    const time = i*24
+    for(const [order_id,status_before,line,start_time,completion_time] of list) {
+      counts[status_before]++
+      const frozen = status_before==='Processing' || status_before==='Completed'
+      plan.set(order_id,{order_id,status_before,line,start_time,completion_time,frozen})
+    }
+    return {time,new_orders:counts.Pending,backlog:counts.Scheduled,processing:counts.Processing,
+      completed:counts.Completed,optimized_orders:counts.Pending+counts.Scheduled}
+  })
+  total = data.total
+  last = days.length - 1
+  $('days').innerHTML = days.map((_,i)=>`<option value="${i}">${dayName(i)}</option>`).join('')
+  $('seed').textContent = '本次计算　/　'+orders.size+' 单　/　种子 '+total.seed
+  $('results').hidden = $('navigation').hidden = false
+  show(0)
+}
+async function run() {
+  if ($('run').disabled || !$('simulate').reportValidity()) return
+  const count = $('count').valueAsNumber, seed = $('seedInput').valueAsNumber
+  const controls = $('simulate').querySelectorAll('button,input')
+  controls.forEach(el=>el.disabled=true)
+  $('message').className = ''
+  const start = performance.now()
+  const progress = () => {
+    const elapsed = Math.floor((performance.now()-start)/1000)
+    $('message').textContent = '正在优化 '+count+' 笔订单 · 已用 '+elapsed+' 秒'
+  }
+  progress()
+  const timer = setInterval(progress,1000)
+  try {
+    const response = await fetch(`/simulate?count=${count}&seed=${seed}`,{method:'POST'})
+    if(!response.ok) throw new Error()
+    displayRun(await response.json())
+    $('message').textContent = '本次最终利润 '+money(total.final_profit)+' 元'
+  } catch {
+    $('message').className = 'error'
+    $('message').textContent = '运行失败，请重试或重新打开 NPSA_Demo.exe。'
+  } finally {
+    clearInterval(timer)
+    controls.forEach(el=>el.disabled=false)
+  }
+}
+if (location.protocol==='http:') {
+  $('simulate').hidden = false
+  $('simulate').onsubmit = e => { e.preventDefault(); run() }
+  $('random').onclick = () => {
+    if (!$('count').reportValidity()) return
+    let seed
+    do { seed = crypto.getRandomValues(new Uint32Array(1))[0] }
+    while (seed===total?.seed || seed===$('seedInput').valueAsNumber)
+    $('seedInput').value = seed
+    run()
+  }
+  const heartbeat = setInterval(()=>fetch('/alive',{method:'POST'}).catch(()=>{}),30000)
+  window.addEventListener('pagehide',()=>navigator.sendBeacon('/leave'))
+  $('exit').onclick = async () => {
+    clearInterval(heartbeat)
+    $('simulate').querySelectorAll('button,input').forEach(el=>el.disabled=true)
+    await fetch('/exit',{method:'POST'}).catch(()=>{})
+    $('message').textContent = '服务已退出，可以关闭此页。'
+  }
+  run()
+} else {
+  $('simulate').hidden = false
+  $('simulate').textContent = '请双击 NPSA_Demo.exe 打开交互演示。'
+}
+</script>
+</body>
+</html>

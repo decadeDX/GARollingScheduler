@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -10,6 +11,7 @@ namespace npsa {
 enum class Strategy { Greedy, Ga, GreedyNpsa, GaNpsa, RandomNpsa };
 
 enum class OrderStatus { Pending, Scheduled, Processing, Completed };
+inline constexpr std::array kOrderStatusNames{"Pending", "Scheduled", "Processing", "Completed"};
 
 struct DailyPlan {
     double time{};

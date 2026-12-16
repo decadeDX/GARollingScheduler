@@ -42,7 +42,6 @@ void ResultWriter::writeRolling(
     daily << "experiment,run,time,new_orders,backlog,processing,completed,optimized_orders\n";
     snapshots << "experiment,run,time,order_id,status_before,frozen,line,start_time,completion_time\n";
     convergence << "experiment,run,time,iteration,forecast_profit\n";
-    constexpr std::array names{"Pending", "Scheduled", "Processing", "Completed"};
     for (const auto& record : records) {
         const auto& [orders, days, actual] = record.result;
         const auto prefix = record.experiment + "," + std::to_string(record.run) + ",";
@@ -54,14 +53,14 @@ void ResultWriter::writeRolling(
         summary << ',' << actual.revenue << ',' << actual.productionCost << ','
                 << actual.laborCost << ',' << actual.penalty << '\n';
         for (const auto& day : days) {
-            std::array<int, names.size()> counts{};
+            std::array<int, kOrderStatusNames.size()> counts{};
             for (std::size_t i = 0; i < day.timings.size(); ++i) {
                 const auto& timing = day.timings[i];
                 const auto status = static_cast<std::size_t>(day.before[i]);
                 ++counts[status];
                 const bool frozen = day.before[i] == OrderStatus::Completed
                     || day.before[i] == OrderStatus::Processing;
-                snapshots << prefix << day.time << ',' << orders[i].id << ',' << names[status]
+                snapshots << prefix << day.time << ',' << orders[i].id << ',' << kOrderStatusNames[status]
                           << ',' << frozen << ',' << timing.productionLine + 1 << ','
                           << timing.startTime << ',' << timing.completionTime << '\n';
             }

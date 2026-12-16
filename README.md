@@ -2,6 +2,18 @@
 
 本项目使用 C++20 实现三条同构生产线上的订单调度实验。GA、全局贪心和随机算法负责生成初始解，NPSA 使用四类插入/交换邻域进行 Best Improvement 局部搜索。所有算法共用同一个 `ScheduleEvaluator`。
 
+## 项目结构
+
+| 目录 | 用途 |
+|---|---|
+| `apps/demo/` | Windows 交互演示入口与内嵌页面 |
+| `apps/experiment/` | 静态实验和每日滚动实验入口 |
+| `apps/dataset/` | 批量数据集生成入口 |
+| `include/`、`src/` | 调度模型、算法、评价、实验和 CSV 输出 |
+| `tests/` | C++ 单元测试、滚动结果校验和演示服务测试 |
+| `datasets/`、`results/` | 数据集和实验输出，历史验证数据保存在 `results/archive/` |
+| `dist/` | Windows 演示程序的发布目录 |
+
 ## 静态实验的建模约定
 
 - 时间原点是首个计划日 8:00，计划自然日为 `[0, 24)`、`[24, 48)` 等。
@@ -9,15 +21,34 @@
 - 第一个订单无需等待产品切换边界。相邻订单产品不同时，从“上一订单完成时间”和“本订单释放时间”的较大值等待到下一个 4 小时边界。
 - 跨自然日的实际加工区间按日拆分计薪；产品切换等待不计入工资。
 - 加班工时指标是每条生产线每天超过 8 小时的实际加工时长；工资仍按题目给出的 4 小时块公式计算。
-- 随机数据中恰好一半订单可进入首日计划，另一半在首日 8:00 后到达；截止时间仍按总要求从首个计划时刻起 1～5 天生成。
+- 默认 30 单中恰好一半订单可进入首日计划，另一半在首日 8:00 后到达；截止时间仍按总要求从首个计划时刻起 1～5 天生成。
 
 ## 构建
 
 ```powershell
-cmake -S . -B build
-cmake --build build
-ctest --test-dir build --output-on-failure
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
 ```
+
+CMake 检测到 Python 3 后，CTest 会额外校验 30 单与 90 单滚动实验的每日排程、冻结订单和最终结算，并在 Windows 上测试交互服务。若本地保留了 `results/archive/rolling-review/`，还可运行 `python tests/verify.py` 核对历史结果。
+
+## 交互式调度演示（Windows）
+
+在 Windows 上完成构建后，执行一次打包命令。
+
+```powershell
+cmake --install build --config Release --prefix dist
+```
+
+双击 `dist/NPSA_Demo.exe`，程序会打开默认浏览器，自动计算 90 单、种子 20261207 的排程。页面和算法都包含在 EXE 中，使用 MinGW 编译的演示程序可以直接复制到另一台 Windows 电脑运行。
+
+- **随机运行** 保留订单数量，自动更换种子并重新生成订单、执行 GA + NPSA。
+- **运行调度** 使用输入的订单数量（1～300）和整数种子（0～4294967295）。在同一程序中输入相同参数可以复现结果。现场演示推荐 90 单，较大规模的计算可能需要几十秒或更长时间。
+- **下一天** 查看新单、旧单重排以及在制订单。点击色块可查看订单，**查看最终结算** 汇总实际执行结果。重新计算成功后回到第一天。
+- **退出演示** 立即停止本地服务。直接关闭页面时，程序收到离开通知后等待约 6 秒退出，期间刷新页面可继续使用。若未收到通知，约 5 分钟无心跳后退出。
+
+服务仅监听本机 `127.0.0.1` 的临时端口，无需联网。交互结果保存在页面内存中，不会覆盖已有实验文件。需留存时记下订单数量和种子。
 
 ## 运行实验
 
@@ -27,10 +58,10 @@ ctest --test-dir build --output-on-failure
 ./build/NPSA.exe
 ```
 
-也可以先用较小次数试运行：
+静态实验默认写入 `results/static/`。指定 `--output` 时直接写入所给目录。可用 `--orders` 设置正整数订单数，默认 30 单。以下命令只运行一轮。
 
 ```powershell
-./build/NPSA.exe --runs 1 --seed 20261207 --output results
+./build/NPSA.exe --runs 1 --seed 20261207 --output results/static
 ```
 
 输出文件：
@@ -47,6 +78,8 @@ ctest --test-dir build --output-on-failure
 ```powershell
 ./build/NPSA.exe --dynamic --runs 1 --seed 20261207 --output results
 ```
+
+用 `./build/NPSA.exe --dynamic --orders 90 --runs 1 --seed 20261207 --output results/stress` 运行 90 单压力实验，结果保存在 `results/stress/dynamic/`。
 
 动态结果写入指定目录的 `dynamic/` 子目录。默认 30 单分为 10、5、5、5、5 五批，模拟合同在首次可排产后 1～3 天的 08:00 到期。自定义仿真可调用 `RollingScheduler::run` 传入到达事件。订单编号应唯一且非负，允许不连续。系统根据到达时间计算释放时间，保留原交期。
 

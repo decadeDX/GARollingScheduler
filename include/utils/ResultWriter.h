@@ -27,10 +27,11 @@ public:
         const std::vector<Order>& orders,
         const std::vector<ExperimentRecord>& records);
 
-private:
     static void writeOrders(
         const std::filesystem::path& path,
         const std::vector<Order>& orders);
+
+private:
     static void writeSummary(
         const std::filesystem::path& path,
         const std::vector<ExperimentRecord>& records);

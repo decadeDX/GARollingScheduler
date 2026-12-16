@@ -2,6 +2,7 @@
 /.idea/
 /cmake-build-*/
 /build/
+/dist/
 /CMakeUserPresets.json
 
 # Generated datasets and experiment output

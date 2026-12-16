@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -14,9 +13,11 @@
 #include <string_view>
 #include <vector>
 
+#include "Arguments.h"
 #include "model/Config.h"
 #include "model/Order.h"
 #include "utils/DataGenerator.h"
+#include "utils/ResultWriter.h"
 
 namespace {
 
@@ -26,47 +27,10 @@ constexpr double kQuantityMean = 175.0;
 constexpr double kQuantityStandardDeviation = 50.0;
 constexpr std::uint32_t kDefaultSeed = 20261207U;
 
-int parsePositiveInt(const std::string_view value, const std::string_view option) {
-    int result{};
-    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), result);
-    if (error != std::errc{} || end != value.data() + value.size() || result <= 0) {
-        throw std::invalid_argument(std::string(option) + " requires a positive integer");
-    }
-    return result;
-}
-
-std::uint32_t parseSeed(const std::string_view value) {
-    std::uint32_t result{};
-    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), result);
-    if (error != std::errc{} || end != value.data() + value.size()) {
-        throw std::invalid_argument("--seed requires an unsigned integer");
-    }
-    return result;
-}
-
 std::string datasetFileName(const int datasetNumber) {
     std::ostringstream name;
     name << "dataset_" << std::setw(4) << std::setfill('0') << datasetNumber << ".csv";
     return name.str();
-}
-
-void writeDataset(
-    const std::filesystem::path& path,
-    const std::vector<npsa::Order>& orders) {
-    std::ofstream output(path);
-    if (!output) {
-        throw std::runtime_error("Cannot create dataset: " + path.string());
-    }
-
-    output << std::fixed << std::setprecision(6);
-    output << "order_id,product_type,quantity,unit_sale_price,unit_production_cost,"
-              "arrival_time,release_time,due_time,processing_time\n";
-    for (const auto& order : orders) {
-        output << order.id << ',' << order.productType + 1 << ',' << order.quantity << ','
-               << order.unitSalePrice << ',' << order.unitProductionCost << ','
-               << order.arrivalTime << ',' << order.releaseTime << ',' << order.dueTime << ','
-               << order.processingTime << '\n';
-    }
 }
 
 void writeManifestRow(
@@ -127,9 +91,9 @@ int main(int argc, char* argv[]) {
         for (int index = 1; index < argc; ++index) {
             const std::string_view argument(argv[index]);
             if (argument == "--count" && index + 1 < argc) {
-                datasetCount = parsePositiveInt(argv[++index], "--count");
+                datasetCount = npsa::cli::parsePositiveInt(argv[++index], "--count");
             } else if (argument == "--seed" && index + 1 < argc) {
-                baseSeed = parseSeed(argv[++index]);
+                baseSeed = npsa::cli::parseSeed(argv[++index]);
             } else if (argument == "--output" && index + 1 < argc) {
                 outputDirectory = argv[++index];
             } else if (argument == "--help") {
@@ -162,7 +126,7 @@ int main(int argc, char* argv[]) {
                 kQuantityMean,
                 kQuantityStandardDeviation);
             const std::string fileName = datasetFileName(datasetIndex + 1);
-            writeDataset(outputDirectory / fileName, orders);
+            npsa::ResultWriter::writeOrders(outputDirectory / fileName, orders);
             writeManifestRow(manifest, fileName, seed, orders);
         }
 

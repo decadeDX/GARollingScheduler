@@ -1,0 +1,127 @@
+#include "utils/DataGenerator.h"
+
+#include <algorithm>
+#include <cmath>
+#include <random>
+#include <stdexcept>
+
+namespace npsa {
+
+std::vector<Order> DataGenerator::generateOrders(
+    const Config& config,
+    const std::uint32_t seed) {
+    if (config.orderCount <= 0) {
+        throw std::invalid_argument("orderCount must be positive");
+    }
+
+    std::mt19937 random(seed);
+    std::uniform_int_distribution<int> quantityDistribution(
+        config.minimumQuantity,
+        config.maximumQuantity);
+    std::uniform_int_distribution<int> dueDayDistribution(1, 5);
+    std::uniform_real_distribution<double> beforePlanDistribution(-8.0, 0.0);
+    std::uniform_real_distribution<double> afterPlanDistribution(0.01, 16.0);
+
+    std::vector<int> productTypes(config.orderCount);
+    for (int index = 0; index < config.orderCount; ++index) {
+        productTypes[index] = index % Config::kProductCount;
+    }
+    std::shuffle(productTypes.begin(), productTypes.end(), random);
+
+    std::vector<Order> orders;
+    orders.reserve(config.orderCount);
+    for (int id = 0; id < config.orderCount; ++id) {
+        const int productType = productTypes[id];
+        const auto& product = config.products[productType];
+        const int quantity = quantityDistribution(random);
+
+        /*
+         * 固定让一半订单在首日 8:00 前（或恰好到达），另一半在 8:00 后到达，
+         * 以保证数据同时覆盖当日计划和次日统一排产两类释放时间。
+         */
+        const double arrivalTime = id < config.orderCount / 2
+            ? beforePlanDistribution(random)
+            : afterPlanDistribution(random);
+        const double releaseTime = arrivalTime <= 0.0 ? 0.0 : config.hoursPerDay;
+        orders.push_back({
+            id,
+            productType,
+            quantity,
+            product.unitSalePrice,
+            product.unitProductionCost,
+            arrivalTime,
+            releaseTime,
+            dueDayDistribution(random) * config.hoursPerDay,
+            quantity / product.productionRate,
+        });
+    }
+    return orders;
+}
+
+std::vector<Order> DataGenerator::generateNormalQuantityOrders(
+    const Config& config,
+    const std::uint32_t seed,
+    const double quantityMean,
+    const double quantityStandardDeviation) {
+    if (config.orderCount <= 0) {
+        throw std::invalid_argument("orderCount must be positive");
+    }
+    if (quantityStandardDeviation <= 0.0) {
+        throw std::invalid_argument("quantityStandardDeviation must be positive");
+    }
+
+    std::mt19937 random(seed);
+    std::normal_distribution<double> quantityDistribution(
+        quantityMean,
+        quantityStandardDeviation);
+    std::uniform_real_distribution<double> beforePlanDistribution(-8.0, -0.01);
+    std::uniform_real_distribution<double> afterPlanDistribution(0.01, 23.99);
+
+    std::vector<int> productTypes(config.orderCount);
+    std::vector<int> dueDays(config.orderCount);
+    for (int index = 0; index < config.orderCount; ++index) {
+        productTypes[index] = index % Config::kProductCount;
+        dueDays[index] = index % 5 + 1;
+    }
+    std::shuffle(productTypes.begin(), productTypes.end(), random);
+    std::shuffle(dueDays.begin(), dueDays.end(), random);
+
+    std::vector<Order> orders;
+    orders.reserve(config.orderCount);
+    for (int id = 0; id < config.orderCount; ++id) {
+        int quantity = 0;
+        do {
+            quantity = static_cast<int>(std::lround(quantityDistribution(random)));
+        } while (quantity < config.minimumQuantity || quantity > config.maximumQuantity);
+
+        const int productType = productTypes[id];
+        const auto& product = config.products[productType];
+
+        /*
+         * 每组固定覆盖三类到达边界：首日8:00前、恰好8:00、首日8:00后。
+         * 截止日期1至5天各出现相同次数，避免单个小数据集遗漏某类紧迫程度。
+         */
+        double arrivalTime = 0.0;
+        if (id > 0 && id < config.orderCount / 2) {
+            arrivalTime = beforePlanDistribution(random);
+        } else if (id >= config.orderCount / 2) {
+            arrivalTime = afterPlanDistribution(random);
+        }
+        const double releaseTime = arrivalTime <= 0.0 ? 0.0 : config.hoursPerDay;
+
+        orders.push_back({
+            id,
+            productType,
+            quantity,
+            product.unitSalePrice,
+            product.unitProductionCost,
+            arrivalTime,
+            releaseTime,
+            dueDays[id] * config.hoursPerDay,
+            quantity / product.productionRate,
+        });
+    }
+    return orders;
+}
+
+}  // namespace npsa

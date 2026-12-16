@@ -1,0 +1,13 @@
+# CLion and CMake
+/.idea/
+/cmake-build-*/
+/build/
+/CMakeUserPresets.json
+
+# Generated datasets and experiment output
+/datasets/dataset_*.csv
+/datasets/manifest.csv
+/results/
+
+# Local manuscript and reproduction archive
+/论文/

@@ -45,16 +45,9 @@ void writeRun(std::ostream& out, const npsa::RollingResult& result) {
 }
 
 std::string simulate(const int count, const std::uint32_t dataSeed, const std::uint32_t algorithmSeed) {
-    // 论文表 5 的单独 GA 第 16 组。显式固定全部参数，避免受其他实验默认值影响。
+    // 与常规实验共用论文第 16 组 GA 参数。
     npsa::Config config;
     config.orderCount = count;
-    config.gaPopulationSize = 200;
-    config.gaGenerations = 300;
-    config.gaCrossoverProbability = 0.80;
-    config.gaPermutationMutationProbability = 0.15;
-    config.gaAssignmentMutationProbability = 0.20;
-    config.gaEliteCount = 4;
-    config.gaTournamentSize = 3;
 
     // 只生成一次订单。run 按值接收事件，两次求解各自维护订单池和冻结记录。
     const auto events = npsa::DataGenerator::generateDynamicOrders(config, dataSeed);

@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "arrival_time,release_time,due_time,processing_time\n"
         "42,3,100,15,8,1,24,48,2\n", encoding="utf-8")
     out = root / "results/orthogonal/screen"
-    args = ["--stage", "screen"]
+    args = ["--stage", "screen", "--extended"]
     assert b"16" in run(*args, "--check") and not out.exists()
     run(*args)
     raw = out / "raw_results.csv"
@@ -90,27 +90,39 @@ with tempfile.TemporaryDirectory() as tmp:
     before = raw.read_bytes()
     run("--stage", "test", success=False)
     run(*args, "--ga-only", "--resume", success=False)
-    run(*args, "--ga-only", "--output", "standalone")
-    standalone = rows(root / "standalone/screen/raw_results.csv")
+    run("--stage", "screen")
+    run(*args, "--output", "results/ga", "--resume", success=False)
+    run("--stage", "screen", "--ga-only", "--resume")
+    standalone = rows(root / "results/ga/screen/raw_results.csv")
     assert len(standalone) == 16
     assert all(r["strategy"] == "E2" and r["neighborEvaluations"] == "0" for r in standalone)
     lines = matrix.read_text(encoding="utf-8-sig").splitlines()
     candidates = root / "manual.csv"
     candidates.write_text("\n".join([lines[0], lines[1], lines[11]]) + "\n")
     run("--stage", "confirm", "--params", candidates)
-    assert len(rows(out.parent / "confirm/raw_results.csv")) == 2
-    candidates.write_text(lines[0] + "\n17,4,4,3,4,3,200,300,0.8,0.2,0.15,0.02,4,0.02,3,0,59000\n")
-    run("--stage", "test", "--params", candidates)
-    comparison = ["--stage", "test", "--params", candidates, "--ga-only", "--output", "standalone"]
+    confirmed = rows(root / "results/ga/confirm/raw_results.csv")
+    assert len(confirmed) == 2 and all(r["strategy"] == "E2" for r in confirmed)
+    run("--stage", "test", "--params", candidates, "--algorithms", "--check", success=False)
+    candidates.write_text("\n".join([lines[0], lines[16]]) + "\n")
+    comparison = ["--stage", "test", "--params", candidates]
+    run(*comparison, "--algorithms")
+    algorithms = rows(root / "results/algorithms/test/raw_results.csv")
+    assert {r["strategy"] for r in algorithms} == {"E1", "E2", "E5"}
+    assert all(r["trial"] == "16" for r in algorithms)
+    assert {r["strategy"]: int(r["gaEvaluations"]) for r in algorithms} == {"E1": 0, "E2": 59000, "E5": 0}
+    run("--stage", "screen", "--algorithms", success=False)
+    run(*comparison, "--algorithms", "--extended", success=False)
     run(*comparison)
-    test = root / "standalone/test"
+    test = root / "results/ga/test"
     assert {r["strategy"] for r in rows(test/"raw_results.csv")} == {"Fixed","E2"}
     history = rows(test/"generations.csv")
     assert len(history) == 602
     assert all(float(r["best"]) == float(r["mean"]) == 600 for r in history)
-    run(*comparison, "--resume")
+    run(*comparison, "--ga-only", "--resume")
     assert history == rows(test/"generations.csv")
     assert len(rows(test/"plans.csv")) == 4
+    candidates.write_text(lines[0] + "\n17,4,4,3,4,3,200,300,0.8,0.2,0.15,0.02,4,0.02,3,0,59000\n")
+    run(*comparison, "--extended")
     compared = rows(out.parent / "test/raw_results.csv")
     assert {r["strategy"] for r in compared} == {"E1", "E2", "E3", "E4", "E5", "E6"}
     assert all(int(r["gaEvaluations"]) == 0 for r in compared if r["strategy"] in ("E1", "E3", "E5"))
@@ -124,7 +136,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert r["gaEvaluations"] == expected["gaEvaluationsPerCall"]
     assert lines[11] in (out.parent / "test/inputs.txt").read_text(encoding="utf-8")
     candidates.write_text("\n".join([lines[0], lines[11]]) + "\n")
-    assert b"5 simulations" in run("--stage", "test", "--params", candidates, "--check")
+    assert b"5 simulations" in run(*comparison, "--extended", "--check")
     case.write_text(case.read_text().replace("100,15", "100,16"))
     run(*args, "--resume", success=False)
     assert raw.read_bytes() == before

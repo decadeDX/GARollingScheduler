@@ -87,24 +87,31 @@ void printRecord(const ExperimentRecord& record) {
 void runDynamic(const Config& config, const ExperimentOptions& options) {
     const auto events = DataGenerator::generateDynamicOrders(config, options.baseSeed);
     const RollingScheduler scheduler(config);
-    const std::pair<Strategy, const char*> experiments[] = {
-        {Strategy::Greedy, "E1_Global_Greedy"},
-        {Strategy::Ga, "E2_GA"},
-        {Strategy::GreedyNpsa, "E3_Global_Greedy_NPSA"},
-        {Strategy::GaNpsa, "E4_GA_NPSA"},
-        {Strategy::RandomNpsa, "E5_Random_NPSA"}
-    };
+    const bool compare = options.mode == ExperimentMode::Compare;
+    const bool extended = options.mode == ExperimentMode::Extended;
     std::vector<RollingRecord> records;
-    // 同一轮内五种策略共用算法种子，下一轮递增种子，订单数据保持不变。
+    // 各组共用订单流和当轮算法种子。策略对比只改变未开工旧单能否重排。
     for (int run = 0; run < options.runs; ++run) {
         const auto seed = options.baseSeed + static_cast<std::uint32_t>(run);
-        for (const auto& [strategy, name] : experiments) {
-            records.push_back({name, run + 1, seed, scheduler.run(events, strategy, seed)});
+        const auto simulate = [&](Strategy strategy, const char* name, PlanPolicy policy = PlanPolicy::Rolling) {
+            records.push_back({name, run + 1, seed, scheduler.run(events, strategy, seed, policy), policy});
             std::cout << name << " run=" << run + 1
                       << " actual=" << records.back().result.actual.profit << '\n';
+        };
+        if (compare) {
+            simulate(Strategy::Ga, "E2_GA");
+            simulate(Strategy::Ga, "Fixed", PlanPolicy::Fixed);
+            continue;
         }
+        simulate(Strategy::Greedy, "E1_Global_Greedy");
+        simulate(Strategy::Ga, "E2_GA");
+        if (extended) {
+            simulate(Strategy::GreedyNpsa, "E3_Global_Greedy_NPSA");
+            simulate(Strategy::GaNpsa, "E4_GA_NPSA");
+        }
+        simulate(Strategy::RandomNpsa, "E5_Random_NPSA");
     }
-    const auto directory = options.outputDirectory / "dynamic";
+    const auto directory = options.outputDirectory / (compare ? "compare" : extended ? "extended" : "dynamic");
     ResultWriter::writeRolling(directory, records);
     std::cout << "Results written to " << directory.string() << '\n';
 }
@@ -114,7 +121,7 @@ void runDynamic(const Config& config, const ExperimentOptions& options) {
 ExperimentRunner::ExperimentRunner(Config config) : config_(std::move(config)) {}
 
 void ExperimentRunner::run(const ExperimentOptions& options) const {
-    if (options.dynamic) {
+    if (options.mode != ExperimentMode::Static) {
         runDynamic(config_, options);
         return;
     }

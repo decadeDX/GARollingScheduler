@@ -52,17 +52,27 @@ if(BUILD_TESTING)
     add_executable(npsa_tests tests/test_main.cpp)
     target_link_libraries(npsa_tests PRIVATE npsa_core)
     add_test(NAME npsa_tests COMMAND npsa_tests)
-    add_test(NAME rolling_experiment COMMAND NPSA --dynamic --runs 1 --seed 20261207
+    add_test(NAME rolling_experiment COMMAND NPSA --runs 1 --seed 20261207
              --output "${CMAKE_CURRENT_BINARY_DIR}/rolling-test")
     add_test(NAME rolling_stress COMMAND NPSA --dynamic --orders 90 --runs 1 --seed 20261207
              --output "${CMAKE_CURRENT_BINARY_DIR}/stress-test")
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
+        add_test(NAME policy_comparison COMMAND NPSA --compare --orders 90 --runs 1 --seed 20261207
+                 --output "${CMAKE_CURRENT_BINARY_DIR}/stress-test")
+        add_test(NAME extended_experiment COMMAND NPSA --extended --runs 1
+                 --output "${CMAKE_CURRENT_BINARY_DIR}/rolling-test")
+        add_test(NAME static_experiment COMMAND NPSA --static --runs 1
+                 --output "${CMAKE_CURRENT_BINARY_DIR}/static-test")
+        add_test(NAME conflicting_modes COMMAND NPSA --static --compare --runs 1
+                 --output "${CMAKE_CURRENT_BINARY_DIR}/invalid-test")
+        set_tests_properties(conflicting_modes PROPERTIES WILL_FAIL TRUE)
         add_test(NAME orthogonal_runner COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_orthogonal.py" "$<TARGET_FILE:NPSA_orthogonal>")
         add_test(NAME rolling_dataset COMMAND NPSA_dataset_generator --dynamic --orders 90
                  --count 1 --seed 20261207 --output "${CMAKE_CURRENT_BINARY_DIR}/dataset-test")
-        set_tests_properties(rolling_experiment rolling_stress rolling_dataset PROPERTIES FIXTURES_SETUP rolling_csv)
+        set_tests_properties(rolling_experiment rolling_stress rolling_dataset policy_comparison
+            extended_experiment static_experiment PROPERTIES FIXTURES_SETUP rolling_csv)
         add_test(NAME rolling_results COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify.py" "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(rolling_results PROPERTIES FIXTURES_REQUIRED rolling_csv)

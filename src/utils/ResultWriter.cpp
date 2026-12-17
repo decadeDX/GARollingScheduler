@@ -65,7 +65,8 @@ void ResultWriter::writeRolling(
         }
         summary << ',' << actual.revenue << ',' << actual.productionCost << ','
                 << actual.laborCost << ',' << actual.penalty << '\n';
-        // 按调度前状态统计新单、积压、在制和已完成数量，同时输出调度后的开工与完工时间。
+        // 固定计划保留未开工旧单的原排程，只优化新单。
+        const bool fixed = record.policy == PlanPolicy::Fixed;
         for (const auto& day : days) {
             std::array<int, kOrderStatusNames.size()> counts{};
             for (std::size_t i = 0; i < day.timings.size(); ++i) {
@@ -73,13 +74,14 @@ void ResultWriter::writeRolling(
                 const auto status = static_cast<std::size_t>(day.before[i]);
                 ++counts[status];
                 const bool frozen = day.before[i] == OrderStatus::Completed
-                    || day.before[i] == OrderStatus::Processing;
+                    || day.before[i] == OrderStatus::Processing
+                    || (fixed && day.before[i] == OrderStatus::Scheduled);
                 snapshots << prefix << day.time << ',' << orders[i].id << ',' << kOrderStatusNames[status]
                           << ',' << frozen << ',' << timing.productionLine + 1 << ','
                           << timing.startTime << ',' << timing.completionTime << '\n';
             }
             daily << prefix << day.time << ',' << counts[0] << ',' << counts[1] << ','
-                  << counts[2] << ',' << counts[3] << ',' << counts[0] + counts[1] << ',';
+                  << counts[2] << ',' << counts[3] << ',' << counts[0] + (fixed ? 0 : counts[1]) << ',';
             // 本轮没有调用求解器时预测利润留空，避免在分析中把缺失值当成零利润。
             if (day.convergence.empty()) {
                 daily << ',';

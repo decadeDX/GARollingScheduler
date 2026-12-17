@@ -29,13 +29,13 @@ struct Config {
         {2, 50.0, 8.0, 15.0},
     }};
 
-    // 正交试验确认的第 17 组。独立测试的第 11 组基准由正交表提供。
+    // 论文表 5 确认的第 16 组，供常规实验和交互演示共用。正交试验按输入表覆盖参数。
     std::size_t gaPopulationSize{200};
     int gaGenerations{300};
     // 交叉概率按父代配对判断，两种变异概率则对每个子代分别判断。
     double gaCrossoverProbability{0.8};
-    double gaPermutationMutationProbability{0.20};
-    double gaAssignmentMutationProbability{0.15};
+    double gaPermutationMutationProbability{0.15};
+    double gaAssignmentMutationProbability{0.20};
     // 精英数决定直接保留几份排程，锦标赛规模决定每次选一个父代时抽取多少份排程。
     std::size_t gaEliteCount{4};
     std::size_t gaTournamentSize{3};

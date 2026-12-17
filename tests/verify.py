@@ -57,7 +57,11 @@ def verify_stages(d, curve):
     assert int(d["neighbor_evaluations"]) >= 2 * int(d["optimized_orders"])
 
 
-def verify_rolling(folder, expected_orders, check_stages=False):
+PAPER = {"E1_Global_Greedy", "E2_GA", "E5_Random_NPSA"}
+EXTENDED = PAPER | {"E3_Global_Greedy_NPSA", "E4_GA_NPSA"}
+
+
+def verify_rolling(folder, expected_orders, experiments=EXTENDED, check_stages=False):
     orders = {r["order_id"]: r for r in rows(folder, "orders")}
     assert len(orders) == expected_orders
     for o in orders.values():
@@ -70,9 +74,10 @@ def verify_rolling(folder, expected_orders, check_stages=False):
             byname[name, key(r)].append(r)
     checked = locked = working = moved = 0
     summary = rows(folder, "summary")
-    assert len({r["experiment"] for r in summary}) == 5
+    assert {r["experiment"] for r in summary} == experiments
     for r in summary:
         k = key(r)
+        fixed = r["experiment"] == "Fixed"
         last = {}
         for d in byname["daily_summary", k]:
             t = tick(d["time"])
@@ -96,7 +101,7 @@ def verify_rolling(folder, expected_orders, check_stages=False):
                     )
                 counts[status] += 1
                 assert status == a["status_before"]
-                locked_now = status in ("Completed", "Processing")
+                locked_now = status in ("Completed", "Processing") or (fixed and status == "Scheduled")
                 assert int(a["frozen"]) == locked_now
                 if locked_now:
                     assert last[i] == triple(a)
@@ -111,7 +116,7 @@ def verify_rolling(folder, expected_orders, check_stages=False):
             ] == [
                 int(d[x]) for x in ("new_orders", "backlog", "processing", "completed")
             ]
-            assert int(d["optimized_orders"]) == counts["Scheduled"] + counts["Pending"]
+            assert int(d["optimized_orders"]) == counts["Pending"] + (0 if fixed else counts["Scheduled"])
             assert any(tick(a["time"]) == t for a in byname["convergence", k]) == (
                 int(d["optimized_orders"]) > 0
             )
@@ -184,8 +189,17 @@ def verify_rolling(folder, expected_orders, check_stages=False):
 if __name__ == "__main__":
     if len(sys.argv) == 2:
         base = Path(sys.argv[1])
-        verify_rolling(base / "rolling-test" / "dynamic", 30, check_stages=True)
-        verify_rolling(base / "stress-test" / "dynamic", 90, check_stages=True)
+        verify_rolling(base / "rolling-test" / "dynamic", 30, PAPER, check_stages=True)
+        verify_rolling(base / "rolling-test" / "extended", 30, EXTENDED, check_stages=True)
+        assert {r["experiment"] for r in metrics(base / "static-test")} == EXTENDED
+        stress = base / "stress-test"
+        verify_rolling(stress / "dynamic", 90, PAPER, check_stages=True)
+        verify_rolling(stress / "compare", 90, {"E2_GA", "Fixed"}, check_stages=True)
+        for name in ("summary", "schedules"):
+            assert [r for r in rows(stress / "dynamic", name) if r["experiment"] == "E2_GA"] == [
+                r for r in rows(stress / "compare", name) if r["experiment"] == "E2_GA"]
+        assert any(r["experiment"] == "Fixed" and int(r["backlog"]) > 0
+                   for r in rows(stress / "compare", "daily_summary"))
         generated = base / "dataset-test" / "dynamic"
         manifest = rows(generated, "manifest")
         assert len(manifest) == 5

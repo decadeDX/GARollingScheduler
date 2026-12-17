@@ -318,19 +318,26 @@ void simulate(std::ostream& out, const Block& block, const Job& job, const std::
 // 正交试验入口。screen 筛选全部组合，confirm 用独立数据确认候选，test 用锁定参数比较策略。
 void run(int argc, char** argv) {
     fs::path root = u8"论文/GA正交试验设计";
-    fs::path output = "results/orthogonal";
+    fs::path output;
     fs::path params;
     std::string stage;
-    bool resume = false, checkOnly = false, gaOnly = false;
+    bool resume = false, checkOnly = false, gaOnly = false, extended = false, algorithms = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--help") {
             std::cout << "NPSA_orthogonal --stage screen|confirm|test [--check] [--resume]\n"
-                         "  [--design DIRECTORY] [--output DIRECTORY] [--params CSV] [--ga-only]\n"
+                         "  [--design DIRECTORY] [--output DIRECTORY] [--params CSV]\n"
+                         "  --ga-only     GA screening/confirmation, rolling vs fixed GA test (default)\n"
+                         "  --algorithms Rolling E1, E2, E5 (test only)\n"
+                         "  --extended   Hybrid screening/confirmation and extended tests\n"
                          "  confirm/test require a candidate/locked CSV with the GA-L16 header.\n";
             return;
         } else if (arg == "--ga-only") {
             gaOnly = true;
+        } else if (arg == "--extended") {
+            extended = true;
+        } else if (arg == "--algorithms") {
+            algorithms = true;
         } else if (arg == "--resume") {
             resume = true;
         } else if (arg == "--check") {
@@ -349,13 +356,25 @@ void run(int argc, char** argv) {
     }
     check(stage == "screen" || stage == "confirm" || stage == "test", "Specify --stage screen|confirm|test");
     check(stage == "screen" || !params.empty(), "Specify manually selected --params CSV");
+    check(gaOnly + extended + algorithms <= 1, "Choose only one of --ga-only, --algorithms, --extended");
+    check(!algorithms || stage == "test", "--algorithms requires --stage test");
+    if (output.empty()) {
+        output = extended ? "results/orthogonal" : algorithms ? "results/algorithms" : "results/ga";
+    }
     output /= stage;
     std::string inputs = stage + "\nN-PSA L=" + std::to_string(Config{}.npsaMaxIterations)
                        + "\n" + rawHeader + dailyHeader;
     const auto trials = loadTrials(params.empty() ? root / "GA-L16.csv" : params, stage == "screen", inputs);
     std::vector<Job> jobs;
-    // --ga-only 单独筛选 GA 参数。测试时两组共用同一组参数，仅改变是否允许未开工旧单参与重排。
-    if (gaOnly) {
+    // 论文第 5.4 节比较滚动求解算法，第 5.5 节固定 GA 参数后比较调度策略。
+    if (extended) {
+        jobs = makeJobs(trials, stage, root, inputs);
+    } else if (algorithms) {
+        inputs += "Rolling algorithms\n";
+        check(trials.size() == 1, "Pass exactly one locked GA trial");
+        const auto& t = trials.front();
+        jobs = {{t, Strategy::Greedy, "E1"}, {t, Strategy::Ga, "E2"}, {t, Strategy::RandomNpsa, "E5"}};
+    } else {
         inputs += "GA only\n";
         if (stage == "test") {
             check(trials.size() == 1, "Pass exactly one locked GA trial");
@@ -366,8 +385,6 @@ void run(int argc, char** argv) {
                 jobs.push_back({t, Strategy::Ga, "E2"});
             }
         }
-    } else {
-        jobs = makeJobs(trials, stage, root, inputs);
     }
     const auto blocks = loadBlocks(root, stage, inputs);
     const auto total = jobs.size() * blocks.size();

@@ -16,6 +16,7 @@ struct RollingRecord {
     int run{};
     std::uint32_t seed{};
     RollingResult result;
+    PlanPolicy policy{PlanPolicy::Rolling};
 };
 
 // 把一次批量实验的订单、排程、利润和收敛记录分别写入 CSV，便于逐单复核汇总值。

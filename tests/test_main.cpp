@@ -123,11 +123,11 @@ void testDataGeneration() {
 void testLockedGaDefaults() {
     const npsa::Config config;
     require(config.gaPopulationSize == 200 && config.gaGenerations == 300,
-            "default GA uses trial 17 population and generations");
-    requireNear(config.gaCrossoverProbability, 0.80, "trial 17 crossover");
-    requireNear(config.gaPermutationMutationProbability, 0.20, "trial 17 permutation mutation");
-    requireNear(config.gaAssignmentMutationProbability, 0.15, "trial 17 assignment mutation");
-    require(config.gaEliteCount == 4 && config.gaTournamentSize == 3, "trial 17 selection");
+            "default GA uses trial 16 population and generations");
+    requireNear(config.gaCrossoverProbability, 0.80, "trial 16 crossover");
+    requireNear(config.gaPermutationMutationProbability, 0.15, "trial 16 permutation mutation");
+    requireNear(config.gaAssignmentMutationProbability, 0.20, "trial 16 assignment mutation");
+    require(config.gaEliteCount == 4 && config.gaTournamentSize == 3, "trial 16 selection");
 }
 
 void testOxAndInitializers() {

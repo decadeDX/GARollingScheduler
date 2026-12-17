@@ -1,6 +1,8 @@
 #pragma once
 
 #include <filesystem>
+#include <iosfwd>
+#include <optional>
 #include <vector>
 
 #include "model/ExperimentRecord.h"
@@ -16,8 +18,11 @@ struct RollingRecord {
     RollingResult result;
 };
 
+// 把一次批量实验的订单、排程、利润和收敛记录分别写入 CSV，便于逐单复核汇总值。
 class ResultWriter {
 public:
+    static void writeNpsaStages(std::ostream& out, const std::optional<NPSAStages>& stages);
+
     static void writeRolling(
         const std::filesystem::path& outputDirectory,
         const std::vector<RollingRecord>& records);

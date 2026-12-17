@@ -1,6 +1,7 @@
 #include "scheduler/RollingScheduler.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
@@ -27,18 +28,24 @@ OrderStatus statusAt(const OrderTiming& timing, const double time) {
     return timing.startTime < time - kEpsilon ? OrderStatus::Processing : OrderStatus::Scheduled;
 }
 
+// 求解一次 08:00 的生产计划。输入仅含本轮可调度订单，已锁定任务的占用通过 state 传入。
 NPSAResult solveDay(
     const Config& config, const SchedulingState& state, const std::vector<Order>& orders,
-    const Strategy strategy, const std::uint32_t seed) {
+    const Strategy strategy, const std::uint32_t seed, DailyPlan& day, bool traceGa) {
+    using Clock = std::chrono::steady_clock;
+    using Milliseconds = std::chrono::duration<double, std::milli>;
     const ScheduleEvaluator evaluator(config, state);
+    const auto start = Clock::now();
     Schedule initial;
     if (strategy == Strategy::Greedy || strategy == Strategy::GreedyNpsa) {
         initial = GreedyInitializer(evaluator).generate(orders);
     } else if (strategy == Strategy::RandomNpsa) {
         initial = generateRandomSchedule(orders.size(), seed);
     } else {
-        initial = GAInitializer(config, evaluator).generate(orders, seed);
+        initial = GAInitializer(config, evaluator).generate(orders, seed, traceGa ? &day.gaHistory : nullptr);
     }
+    day.initializationMs = Milliseconds(Clock::now() - start).count();
+    // 纯贪心和纯 GA 在此返回。其余策略把刚得到的排程交给 N-PSA 继续优化。
     if (strategy == Strategy::Greedy || strategy == Strategy::Ga) {
         NPSAResult result;
         result.evaluation = evaluator.evaluate(initial, orders);
@@ -46,14 +53,19 @@ NPSAResult solveDay(
         result.schedule = std::move(initial);
         return result;
     }
-    return NPSA(evaluator).optimize(initial, orders);
+    const auto searchStart = Clock::now();
+    auto result = NPSA(evaluator, config.npsaMaxIterations).optimize(initial, orders);
+    day.npsaMs = Milliseconds(Clock::now() - searchStart).count();
+    day.neighborEvaluations = result.neighborEvaluations;
+    day.stages = result.stages;
+    return result;
 }
 
 }  // namespace
 
 RollingResult RollingScheduler::run(
     std::vector<Order> events, const Strategy strategy, const std::uint32_t seed,
-    const PlanPolicy policy) const {
+    const PlanPolicy policy, const bool traceGa) const {
     if (!std::isfinite(config_.hoursPerDay) || config_.hoursPerDay <= 0.0) {
         throw std::invalid_argument("Planning day must be positive");
     }
@@ -114,7 +126,7 @@ RollingResult RollingScheduler::run(
             }
         }
         if (!local.empty()) {
-            auto optimized = solveDay(config_, state, local, strategy, seed);
+            auto optimized = solveDay(config_, state, local, strategy, seed, day, traceGa);
             day.convergence = std::move(optimized.convergence);
             // 按映射把本轮开工、完工时间写回原订单。没参与本次求解的在制单和已完成订单保持原记录。
             for (std::size_t i = 0; i < local.size(); ++i) {

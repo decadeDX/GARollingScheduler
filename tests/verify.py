@@ -40,7 +40,24 @@ def triple(r):
     return int(r["line"]), tick(r["start_time"]), tick(r["completion_time"])
 
 
-def verify_rolling(folder, expected_orders):
+def verify_stages(d, curve):
+    fields = ("after_move_profit", "after_insertion_profit", "move_improvements",
+              "insertion_rounds", "swap_improvements")
+    if not curve or not d["experiment"].endswith("_NPSA"):
+        assert all(d[f] == "" for f in fields)
+        return
+    moves, rounds, swaps = (int(d[f]) for f in fields[2:])
+    profits = [float(p["forecast_profit"]) for p in curve]
+    assert profits == sorted(set(profits))
+    assert 0 <= len(profits) - 1 - moves - swaps <= rounds <= 12
+    assert float(d["initial_forecast"]) == profits[0]
+    assert float(d["after_move_profit"]) == profits[moves]
+    assert float(d["after_insertion_profit"]) == profits[-1 - swaps]
+    assert float(d["final_forecast"]) == profits[-1]
+    assert int(d["neighbor_evaluations"]) >= 2 * int(d["optimized_orders"])
+
+
+def verify_rolling(folder, expected_orders, check_stages=False):
     orders = {r["order_id"]: r for r in rows(folder, "orders")}
     assert len(orders) == expected_orders
     for o in orders.values():
@@ -98,6 +115,8 @@ def verify_rolling(folder, expected_orders):
             assert any(tick(a["time"]) == t for a in byname["convergence", k]) == (
                 int(d["optimized_orders"]) > 0
             )
+            if check_stages:
+                verify_stages(d, [a for a in byname["convergence", k] if tick(a["time"]) == t])
         assert counts["Completed"] == len(orders)
         ss = byname["schedules", k]
         assert len(ss) == len(orders) and {a["order_id"] for a in ss} == orders.keys()
@@ -165,8 +184,22 @@ def verify_rolling(folder, expected_orders):
 if __name__ == "__main__":
     if len(sys.argv) == 2:
         base = Path(sys.argv[1])
-        verify_rolling(base / "rolling-test" / "dynamic", 30)
-        verify_rolling(base / "stress-test" / "dynamic", 90)
+        verify_rolling(base / "rolling-test" / "dynamic", 30, check_stages=True)
+        verify_rolling(base / "stress-test" / "dynamic", 90, check_stages=True)
+        generated = base / "dataset-test" / "dynamic"
+        manifest = rows(generated, "manifest")
+        assert len(manifest) == 5
+        orders = rows(generated, "dataset_0001")
+        assert sorted(orders, key=lambda o: o["order_id"]) == sorted(
+            rows(base / "stress-test" / "dynamic", "orders"), key=lambda o: o["order_id"]
+        )
+        for day, row in enumerate(manifest):
+            batch = [o for o in orders if float(o["release_time"]) == day * 24]
+            pieces = sum(int(o["quantity"]) for o in batch)
+            assert int(row["order_count"]) == len(batch)
+            assert int(row["pieces"]) == pieces
+            assert math.isclose(float(row["line_hours"]), pieces / 50)
+            assert math.isclose(float(row["capacity_ratio"]), pieces / 3600, abs_tol=1e-6)
     else:
         base = (
             Path(__file__).resolve().parents[1]

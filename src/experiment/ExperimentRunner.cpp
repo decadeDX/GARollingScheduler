@@ -26,6 +26,7 @@ double elapsedMilliseconds(const Clock::time_point start, const Clock::time_poin
     return std::chrono::duration<double, std::milli>(end - start).count();
 }
 
+// 未启用局部搜索时，初始方案直接作为最终结果，收敛序列只有初始利润。
 ExperimentRecord createWithoutNpsa(
     std::string experiment,
     const int run,
@@ -69,6 +70,7 @@ ExperimentRecord createWithNpsa(
     record.totalMilliseconds = initialMilliseconds + npsaMilliseconds;
     record.npsaIterations = optimized.iterations;
     record.neighborEvaluations = optimized.neighborEvaluations;
+    record.stages = optimized.stages;
     record.convergence = std::move(optimized.convergence);
     return record;
 }
@@ -81,6 +83,7 @@ void printRecord(const ExperimentRecord& record) {
               << " neighbors=" << record.neighborEvaluations << '\n';
 }
 
+// 动态实验先生成一条完整的订单流。每次运行由调度器逐日释放订单，各策略看到相同的到达事件。
 void runDynamic(const Config& config, const ExperimentOptions& options) {
     const auto events = DataGenerator::generateDynamicOrders(config, options.baseSeed);
     const RollingScheduler scheduler(config);
@@ -92,6 +95,7 @@ void runDynamic(const Config& config, const ExperimentOptions& options) {
         {Strategy::RandomNpsa, "E5_Random_NPSA"}
     };
     std::vector<RollingRecord> records;
+    // 同一轮内五种策略共用算法种子，下一轮递增种子，订单数据保持不变。
     for (int run = 0; run < options.runs; ++run) {
         const auto seed = options.baseSeed + static_cast<std::uint32_t>(run);
         for (const auto& [strategy, name] : experiments) {
@@ -115,12 +119,13 @@ void ExperimentRunner::run(const ExperimentOptions& options) const {
         return;
     }
 
+    // 静态实验在求解前已知整批订单，开工时仍须遵守各自的释放时刻。
     const OrderManager orderManager(DataGenerator::generateOrders(config_, options.baseSeed));
     const auto& orders = orderManager.orders();
     const ScheduleEvaluator evaluator(config_);
     const GreedyInitializer greedy(evaluator);
     const GAInitializer ga(config_, evaluator);
-    const NPSA npsa(evaluator);
+    const NPSA npsa(evaluator, config_.npsaMaxIterations);
     std::vector<ExperimentRecord> records;
     records.reserve(static_cast<std::size_t>(options.runs) * 5);
 
@@ -128,6 +133,7 @@ void ExperimentRunner::run(const ExperimentOptions& options) const {
         const int runNumber = runIndex + 1;
         const std::uint32_t seed = options.baseSeed + static_cast<std::uint32_t>(runIndex);
 
+        // E1 和 E2 分别单独运行贪心和 GA，作为评估局部搜索效果的对照。
         auto start = Clock::now();
         auto greedySchedule = greedy.generate(orders);
         auto end = Clock::now();
@@ -156,6 +162,7 @@ void ExperimentRunner::run(const ExperimentOptions& options) const {
             gaMilliseconds));
         printRecord(records.back());
 
+        // E3 和 E4 分别重新构造贪心与 GA 初始解，独立计量初始化和 N-PSA 搜索的耗时。
         start = Clock::now();
         auto greedyForNpsa = greedy.generate(orders);
         end = Clock::now();
@@ -194,6 +201,7 @@ void ExperimentRunner::run(const ExperimentOptions& options) const {
             elapsedMilliseconds(start, end)));
         printRecord(records.back());
 
+        // E5 从随机排程出发，便于比较初始解质量对同一局部搜索算法的影响。
         start = Clock::now();
         auto randomSchedule = generateRandomSchedule(orders.size(), seed);
         end = Clock::now();

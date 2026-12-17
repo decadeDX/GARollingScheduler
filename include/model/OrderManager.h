@@ -15,6 +15,7 @@ class OrderManager {
 public:
     OrderManager() = default;
 
+    // 静态实验直接用订单编号访问数组，因此装入整批订单时要求编号从 0 连续递增。
     explicit OrderManager(std::vector<Order> orders) : orders_(std::move(orders)) {
         for (std::size_t index = 0; index < orders_.size(); ++index) {
             if (orders_[index].id != static_cast<int>(index)) {
@@ -40,6 +41,7 @@ public:
         if (order.id < 0 || std::ranges::find(orders_, order.id, &Order::id) != orders_.end()) {
             throw std::invalid_argument("Invalid or duplicate order ID");
         }
+        // 向上取到下一次排产时刻。恰在 08:00 到达可当场排产，首日前到达的订单统一从 0 开始。
         order.releaseTime = std::max(0.0, std::ceil(order.arrivalTime / hoursPerDay)) * hoursPerDay;
         orders_.push_back(order);
     }

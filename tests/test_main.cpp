@@ -14,7 +14,6 @@
 #include "evaluator/ScheduleEvaluator.h"
 #include "initializer/GAInitializer.h"
 #include "initializer/GreedyInitializer.h"
-#include "operator/NeighborhoodOperator.h"
 #include "scheduler/RollingScheduler.h"
 #include "utils/DataGenerator.h"
 
@@ -121,6 +120,16 @@ void testDataGeneration() {
     require(sameDay == 15 && nextDay == 15, "both release classes are generated");
 }
 
+void testLockedGaDefaults() {
+    const npsa::Config config;
+    require(config.gaPopulationSize == 200 && config.gaGenerations == 300,
+            "default GA uses trial 17 population and generations");
+    requireNear(config.gaCrossoverProbability, 0.80, "trial 17 crossover");
+    requireNear(config.gaPermutationMutationProbability, 0.20, "trial 17 permutation mutation");
+    requireNear(config.gaAssignmentMutationProbability, 0.15, "trial 17 assignment mutation");
+    require(config.gaEliteCount == 4 && config.gaTournamentSize == 3, "trial 17 selection");
+}
+
 void testOxAndInitializers() {
     std::mt19937 random(7U);
     const std::vector<int> first{0, 1, 2, 3, 4, 5};
@@ -142,7 +151,153 @@ void testOxAndInitializers() {
     const npsa::GAInitializer ga(config, evaluator);
     const npsa::GreedyInitializer greedy(evaluator);
     require(evaluator.isValid(ga.generate(orders, 11U), orders.size()), "GA schedule is valid");
+    std::vector<npsa::GenerationFitness> history;
+    const auto traced = ga.generate(orders, 11U, &history);
+    require(traced.lines == ga.generate(orders, 11U).lines, "trace preserves random stream");
+    require(history.size() == 11, "initial population and each generation");
+    double previous = -std::numeric_limits<double>::infinity();
+    for (const auto& point : history) {
+        require(point.best >= previous && point.best >= point.mean, "elite trajectory");
+        previous = point.best;
+    }
+    requireNear(history.back().best, evaluator.evaluate(traced, orders).profit, "final trace");
     require(evaluator.isValid(greedy.generate(orders), orders.size()), "greedy schedule is valid");
+}
+
+void testNpsaTies() {
+    const npsa::Config config;
+    const npsa::ScheduleEvaluator evaluator(config);
+    const npsa::NPSA search(evaluator);
+    const auto empty = search.optimize({}, {});
+    require(empty.neighborEvaluations == 0 && empty.stages.insertionRounds == 0,
+            "empty schedule has no candidates");
+    const std::vector<npsa::Order> orders{
+        {0, 0, 100, 15, 8, 0, 0, 24, 2},
+        {1, 0, 100, 15, 8, 0, 0, 24, 2},
+        {2, 0, 100, 15, 8, 0, 0, 24, 2}
+    };
+    npsa::Schedule plan;
+    plan.lines[0] = {0};
+    const auto single = search.optimize(plan, {orders[0]});
+    require(single.schedule.lines == plan.lines && single.neighborEvaluations == 2
+                && single.stages.insertionRounds == 0, "one order only has cross-line moves");
+    plan.lines[0] = {0, 1, 2};
+    const auto result = search.optimize(plan, orders);
+    // 跨线等利不移动。线内最后一个等利插入是 2 -> 1，随后相邻交换等利不接受。
+    require(result.schedule.lines[0] == std::vector<int>{0, 2, 1},
+            "N-PSA keeps the last equal insertion and stops the round");
+    require(result.neighborEvaluations == 6 + 6 + 2, "one pass per phase on a plateau");
+    require(result.iterations == 0 && result.convergence.size() == 1, "ties are not gains");
+    require(result.stages.insertionRounds == 1, "count the terminal insertion scan");
+}
+
+void testNpsaAssignment() {
+    const npsa::Config config;
+    const npsa::ScheduleEvaluator evaluator(config);
+    const std::vector<npsa::Order> orders{
+        {0, 0, 50, 15, 8, 0, 0, 24, 1}, {1, 0, 300, 15, 8, 0, 0, 24, 6},
+        {2, 0, 300, 15, 8, 0, 0, 24, 6}, {3, 0, 50, 15, 8, 0, 0, 24, 1},
+        {4, 0, 200, 15, 8, 0, 0, 24, 4}, {5, 0, 200, 15, 8, 0, 0, 24, 4}
+    };
+    npsa::Schedule plan;
+    plan.lines = {{{0, 1, 2}, {3}, {4, 5}}};
+    const auto result = npsa::NPSA(evaluator).optimize(plan, orders);
+    // 13/1/8 小时。移动第一个订单只节省 150，移动一个 6 小时订单节省 200。
+    require(result.convergence == std::vector<double>{6900, 7100}, "best move, not first gain");
+    require(result.stages.moveImprovements == 1 && result.stages.swapImprovements == 0,
+            "only the assignment improves");
+    requireNear(result.stages.afterMoveProfit, 7100, "balanced assignment profit");
+    require(result.neighborEvaluations == 34 + 36 + 6 + 3, "all target slots and stop on ties");
+    require(result.evaluation.lineLoads == std::array<double, 3>{7, 7, 8}, "balanced loads");
+
+    plan.lines = {{{0, 1, 2, 3, 4, 5}, {}, {}}};
+    const auto repeated = npsa::NPSA(evaluator, 1).optimize(plan, orders);
+    require(repeated.stages.moveImprovements > 1 && repeated.stages.insertionRounds == 1,
+            "insertion limit does not truncate repeated cross-line moves");
+}
+
+void testNpsaDueDate() {
+    const npsa::Config config;
+    npsa::SchedulingState state;
+    state.lines[0] = {20, 0, 42};
+    state.lines[1].availableTime = state.lines[2].availableTime = 48;
+    const npsa::ScheduleEvaluator evaluator(config, state);
+    const std::vector<npsa::Order> orders{
+        {0, 0, 200, 15, 8, 0, 0, 48, 4},
+        {1, 0, 100, 15, 8, 0, 0, 48, 2},
+        {2, 0, 100, 15, 8, 0, 0, 24, 2}
+    };
+    npsa::Schedule plan;
+    plan.lines[0] = {0, 1, 2};
+    const auto before = evaluator.evaluate(plan, orders);
+    const auto result = npsa::NPSA(evaluator).optimize(plan, orders);
+    requireNear(before.penalty, 150, "late contract costs 10 percent");
+    requireNear(result.evaluation.orderTimings[2].completionTime, 22, "urgent order first after lock");
+    requireNear(result.evaluation.penalty, 0, "insertion avoids penalty");
+    requireNear(result.evaluation.laborCost, before.laborCost, "same hours and wage");
+    requireNear(result.stages.afterInsertionProfit - result.stages.afterMoveProfit, 150,
+                "insertion gain is exactly the penalty saved");
+}
+
+void testNpsaRoundLimit() {
+    const npsa::Config config;
+    require(config.npsaMaxIterations == 12, "default insertion round limit");
+    npsa::SchedulingState state;
+    state.lines[1].availableTime = state.lines[2].availableTime = 48;
+    const npsa::ScheduleEvaluator evaluator(config, state);
+    const std::vector<npsa::Order> orders{
+        {0, 0, 250, 15, 8, 0, 0, 24, 5},
+        {1, 0, 300, 15, 8, 0, 0, 48, 6},
+        {2, 2, 300, 15, 8, 0, 0, 24, 6},
+        {3, 1, 200, 15, 8, 0, 0, 48, 4},
+        {4, 0, 300, 15, 8, 0, 0, 24, 6}
+    };
+    npsa::Schedule plan;
+    plan.lines[0] = {0, 1, 2, 3, 4};
+    const auto result = npsa::NPSA(evaluator, 1).optimize(plan, orders);
+    // 一轮固定参考序列得到 0,2,3,4,1。订单 3 连续右移两次，每次都必须立刻接受。
+    require(result.convergence == std::vector<double>{8000, 8150, 8450, 8600},
+            "one best insertion then two immediate swaps");
+    require(result.schedule.lines[0] == std::vector<int>{0, 2, 4, 1, 3}, "updated swap sequence");
+    require(result.stages.insertionRounds == 1 && result.stages.swapImprovements == 2,
+            "one round limit does not limit swaps");
+    requireNear(result.stages.afterInsertionProfit, 8150, "fixed insertion reference");
+    require(result.neighborEvaluations == 10 + 20 + 4, "one round and one adjacent pass");
+    const auto full = npsa::NPSA(evaluator).optimize(plan, orders);
+    require(full.stages.insertionRounds == 3 && full.stages.swapImprovements == 0,
+            "strict insertion improvements start new rounds until convergence");
+    require(full.neighborEvaluations == 10 + 3 * 20 + 4, "no return to assignment");
+    requireNear(full.evaluation.profit, evaluator.evaluate(full.schedule, orders).profit,
+                "stored evaluation matches final schedule");
+    bool rejected = false;
+    try {
+        const npsa::NPSA invalid(evaluator, 0);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    require(rejected, "reject nonpositive round limits");
+}
+
+void testNpsaAdjacentAfterTie() {
+    const npsa::Config config;
+    npsa::SchedulingState state;
+    state.lines[1].availableTime = state.lines[2].availableTime = 48;
+    const npsa::ScheduleEvaluator evaluator(config, state);
+    const std::vector<npsa::Order> orders{
+        {0, 1, 200, 15, 8, 0, 0, 48, 4},
+        {1, 0, 100, 15, 8, 0, 0, 24, 2},
+        {2, 1, 250, 15, 8, 0, 0, 48, 5},
+        {3, 1, 300, 15, 8, 0, 0, 48, 6},
+        {4, 1, 200, 15, 8, 0, 0, 24, 4}
+    };
+    npsa::Schedule plan;
+    plan.lines[0] = {0, 1, 2, 3, 4};
+    const auto result = npsa::NPSA(evaluator).optimize(plan, orders);
+    // 等利插入得到 0,1,2,4,3，随后交换 1 和 2，工资从 800 降到 750。
+    require(result.schedule.lines[0] == std::vector<int>{0, 2, 1, 4, 3},
+            "adjacent scan starts from the last tied insertion");
+    require(result.convergence == std::vector<double>{6550, 6600}, "adjacent gain after tie");
+    require(result.neighborEvaluations == 10 + 20 + 4, "no restart after adjacent gain");
 }
 
 void testNeighborhoodAndNpsa() {
@@ -156,17 +311,6 @@ void testNeighborhoodAndNpsa() {
     npsa::Schedule schedule;
     schedule.lines = {{{0, 1}, {2}, {3}}};
     const npsa::ScheduleEvaluator evaluator(config);
-    std::array<int, 4> typeCounts{};
-    npsa::NeighborhoodOperator::forEachNeighbor(
-        schedule,
-        [&](const npsa::Schedule& neighbor, const npsa::NeighborhoodType type) {
-            require(evaluator.isValid(neighbor, orders.size()), "neighbor remains valid");
-            ++typeCounts[static_cast<std::size_t>(type)];
-        });
-    require(std::all_of(typeCounts.begin(), typeCounts.end(), [](const int count) {
-        return count > 0;
-    }), "all four neighborhood types are generated");
-
     const double initialProfit = evaluator.evaluate(schedule, orders).profit;
     const npsa::NPSA npsa(evaluator);
     const auto optimized = npsa.optimize(schedule, orders);
@@ -278,13 +422,15 @@ void testFixedPlan() {
         events.push_back({i, 0, 1200, 15, 8, i < 4 ? 0.0 : 1.0, 0,
                           i < 3 ? 24.0 : i == 3 ? 96.0 : 48.0, 24});
     }
-    const auto fixed = scheduler.run(events, npsa::Strategy::Ga, 14, npsa::PlanPolicy::Fixed);
+    const auto fixed = scheduler.run(events, npsa::Strategy::Ga, 14, npsa::PlanPolicy::Fixed, true);
     require(fixed.days[0].timings.size() == 4, "no lookahead");
     const auto& day = fixed.days[1];
     requireNear(day.timings[3].startTime, 24, "fixed preserves prior backlog");
     require(day.timings[3].productionLine == fixed.days[0].timings[3].productionLine, "fixed line");
+    require(day.gaHistory.size() == 301 && fixed.days[2].gaHistory.empty(), "only new orders trigger GA");
     require(fixed.actual.lateOrderCount == 1, "fixed backlog delays one urgent order");
     requireNear(fixed.actual.laborCost, 5600, "fixed accounting");
+    requireNear(day.gaHistory.back().best, 3*8400 - 4*800 - 1800, "committed hours counted once");
 
     // 对同一批订单分别运行两种策略，首日排程一致。次日只有滚动策略可以给紧急单让位。
     const auto rolling = scheduler.run(events, npsa::Strategy::Ga, 14, npsa::PlanPolicy::Rolling);
@@ -378,7 +524,13 @@ int main() {
     testResumedLine();
     testExecutedProfit();
     testDataGeneration();
+    testLockedGaDefaults();
     testOxAndInitializers();
+    testNpsaTies();
+    testNpsaAssignment();
+    testNpsaDueDate();
+    testNpsaRoundLimit();
+    testNpsaAdjacentAfterTie();
     testNeighborhoodAndNpsa();
     testArrivalIsolation();
     testFrozenOrders();

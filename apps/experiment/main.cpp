@@ -6,6 +6,7 @@
 #include "Arguments.h"
 #include "experiment/ExperimentRunner.h"
 
+// 常规实验入口。默认一次性求解静态订单，传入 --dynamic 后改为每日 08:00 滚动排产。
 int main(int argc, char* argv[]) {
     try {
         npsa::ExperimentOptions options;
@@ -37,6 +38,7 @@ int main(int argc, char* argv[]) {
         if (!outputSpecified && !options.dynamic) {
             options.outputDirectory /= "static";
         }
+        // Config 定义生产和算法参数，options 指定实验模式、重复次数、起始种子和输出目录。
         npsa::ExperimentRunner runner(config);
         runner.run(options);
         return 0;

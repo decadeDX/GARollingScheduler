@@ -1,6 +1,24 @@
-# GA 初始化与 NPSA 优化的多生产线生产调度系统
+# GA 初始化与 N-PSA 优化的多生产线生产调度系统
 
-本项目使用 C++20 实现三条同构生产线上的订单调度实验。GA、全局贪心和随机算法负责生成初始解，NPSA 使用四类插入/交换邻域进行 Best Improvement 局部搜索。所有算法共用同一个 `ScheduleEvaluator`。
+本项目使用 C++20 实现三条同构生产线上的订单调度实验。GA、全局贪心和随机算法负责生成初始解，N-PSA 负责改进排程。所有算法共用同一个 `ScheduleEvaluator`。
+
+## GA 默认参数与独立测试
+
+常规静态和滚动实验默认使用第 17 组。种群 200，迭代 300 代，交叉概率 0.80，排列变异概率 0.20，分配变异概率 0.15，保留 4 个精英，锦标赛规模 3。交互演示单独采用论文策略对比实验的第 16 组，排列和分配变异概率分别为 0.15 和 0.20，其余参数相同。
+
+独立测试中，E2 和 E4 共用锁定参数。E6 使用原始第 11 组的 GA + N-PSA 基准，从正交表读取参数。详见[正交试验运行说明](apps/orthogonal/README.md)。
+
+## N-PSA 的三线适配
+
+线内搜索依据 Allahverdi、Aydilek 和 Aydilek（2016）[论文第 4.4 节](https://doi.org/10.1016/j.apm.2016.03.037)。原文研究两阶段装配的总拖期。本项目以全厂利润最大化为目标，增加跨线分配阶段，未采用依赖原问题条件的定理 1。
+
+1. 每轮固定当前排程，枚举将单个订单移到其他生产线任意位置的方案。只接受本轮利润最高且严格改善的方案，直至无法改善。
+2. 固定本轮参考排程，按生产线、源位置、目标位置升序枚举同线插入，跳过原位。保留最后一个并列最优方案。仅在利润严格提高后继续下一轮，最多执行 `Config::npsaMaxIterations` 轮，默认 12。
+3. 从插入结果出发，每条线从左至右扫描一次相邻订单。利润严格提高就立即保留交换，下一对沿用更新后的顺序。扫描结束即返回。
+
+静态 `summary.csv` 和滚动 `daily_summary.csv` 追加 `after_move_profit`、`after_insertion_profit`、`move_improvements`、`insertion_rounds`、`swap_improvements`。未调用 N-PSA 时这五列为空。插入轮数包含最后一轮无改进扫描，无可插入位置时为 0。`npsa_iterations` 统计三个阶段严格改善的次数。收敛序列只记录初始利润和每次严格改善。
+
+滚动调度中，初始、跨线后、插入后、交换后四个预测值依次对应 `initial_forecast`、`after_move_profit`、`after_insertion_profit`、`final_forecast`。同一轮相邻两值之差是该阶段的预测增益。实际利润以最终结算为准。为兼容脚本，程序名、C++ 标识符和 CSV 实验编号保留 `NPSA` 拼写。
 
 ## 项目结构
 
@@ -68,9 +86,9 @@ cmake --install build --config Release --prefix dist
 输出文件：
 
 - `orders.csv`：本次实验的统一订单数据。
-- `summary.csv`：五组实验的利润、延期、加班、负载、耗时和 NPSA 搜索指标。
+- `summary.csv`：五组实验的利润、延期、加班、负载、耗时和 N-PSA 搜索指标。
 - `schedules.csv`：每次实验最终计划中每个订单的生产线、位置、开始与完成时间。
-- `convergence.csv`：各次 NPSA 的利润收敛序列。
+- `convergence.csv`：各次 N-PSA 的利润收敛序列。
 
 ## 每日 08:00 滚动调度
 
@@ -109,6 +127,14 @@ cmake --install build --config Release --prefix dist
 | `summary.csv` | 实际收入、成本、工资、罚款和利润 |
 
 ## 生成批量测试数据集
+
+动态测试集和滚动实验使用同一生成器。下例按连续种子生成 50 组，每组五天累计 90 单，第一组与上述 90 单压力实验的合同逐单一致。
+
+```powershell
+./build/NPSA_dataset_generator.exe --dynamic --orders 90 --count 50 --seed 20261207 --output datasets
+```
+
+`datasets/dynamic/manifest.csv` 按释放日列出新增订单数、件数、所需生产线工时和新增负载率。负载率等于新增工时除以三条线合计的 72 小时，未计入历史积压或换型等待。重复生成不同规模时请分别指定输出目录。
 
 独立程序 `NPSA_dataset_generator` 默认在 `datasets/` 中生成 500 组数据，每组包含 30 个订单：
 

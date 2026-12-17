@@ -8,6 +8,7 @@
 
 namespace npsa {
 
+// 构造全局贪心排程，既可直接作为对照方案，也可作为 N-PSA 的搜索起点。
 class GreedyInitializer {
 public:
     explicit GreedyInitializer(const ScheduleEvaluator& evaluator);

@@ -22,6 +22,16 @@ std::ofstream openOutput(const std::filesystem::path& path) {
 
 }  // namespace
 
+void ResultWriter::writeNpsaStages(std::ostream& out, const std::optional<NPSAStages>& stages) {
+    if (!stages) {
+        out << ",,,,";
+        return;
+    }
+    out << stages->afterMoveProfit << ',' << stages->afterInsertionProfit << ','
+        << stages->moveImprovements << ',' << stages->insertionRounds << ','
+        << stages->swapImprovements;
+}
+
 void ResultWriter::writeRolling(
     const std::filesystem::path& outputDirectory,
     const std::vector<RollingRecord>& records) {
@@ -30,6 +40,7 @@ void ResultWriter::writeRolling(
     }
     std::filesystem::create_directories(outputDirectory);
     writeOrders(outputDirectory / "orders.csv", records.front().result.orders);
+    // summary 和 schedules 保存最终结算与执行记录。daily 开头的文件保留各轮预测和排程快照。
     auto summary = openOutput(outputDirectory / "summary.csv");
     auto schedules = openOutput(outputDirectory / "schedules.csv");
     auto daily = openOutput(outputDirectory / "daily_summary.csv");
@@ -39,7 +50,9 @@ void ResultWriter::writeRolling(
                "line_1_load,line_2_load,line_3_load,revenue,production_cost,labor_cost,penalty\n";
     schedules << "experiment,run,order_id,product_type,line,position,start_time,completion_time,"
                  "due_time,late\n";
-    daily << "experiment,run,time,new_orders,backlog,processing,completed,optimized_orders\n";
+    daily << "experiment,run,time,new_orders,backlog,processing,completed,optimized_orders,"
+             "initial_forecast,final_forecast,neighbor_evaluations,after_move_profit,"
+             "after_insertion_profit,move_improvements,insertion_rounds,swap_improvements\n";
     snapshots << "experiment,run,time,order_id,status_before,frozen,line,start_time,completion_time\n";
     convergence << "experiment,run,time,iteration,forecast_profit\n";
     for (const auto& record : records) {
@@ -52,6 +65,7 @@ void ResultWriter::writeRolling(
         }
         summary << ',' << actual.revenue << ',' << actual.productionCost << ','
                 << actual.laborCost << ',' << actual.penalty << '\n';
+        // 按调度前状态统计新单、积压、在制和已完成数量，同时输出调度后的开工与完工时间。
         for (const auto& day : days) {
             std::array<int, kOrderStatusNames.size()> counts{};
             for (std::size_t i = 0; i < day.timings.size(); ++i) {
@@ -65,11 +79,21 @@ void ResultWriter::writeRolling(
                           << timing.startTime << ',' << timing.completionTime << '\n';
             }
             daily << prefix << day.time << ',' << counts[0] << ',' << counts[1] << ','
-                  << counts[2] << ',' << counts[3] << ',' << counts[0] + counts[1] << '\n';
+                  << counts[2] << ',' << counts[3] << ',' << counts[0] + counts[1] << ',';
+            // 本轮没有调用求解器时预测利润留空，避免在分析中把缺失值当成零利润。
+            if (day.convergence.empty()) {
+                daily << ',';
+            } else {
+                daily << day.convergence.front() << ',' << day.convergence.back();
+            }
+            daily << ',' << day.neighborEvaluations << ',';
+            writeNpsaStages(daily, day.stages);
+            daily << '\n';
             for (std::size_t i = 0; i < day.convergence.size(); ++i) {
                 convergence << prefix << day.time << ',' << i << ',' << day.convergence[i] << '\n';
             }
         }
+        // 按生产线整理最终执行顺序，同一订单即使参与多轮重排也只输出一次。
         for (int line = 0; line < Schedule::kLineCount; ++line) {
             std::vector<std::size_t> indices;
             for (std::size_t i = 0; i < orders.size(); ++i) {
@@ -121,7 +145,8 @@ void ResultWriter::writeSummary(
     output << "experiment,run,seed,initial_profit,final_profit,profit_improvement,"
               "late_orders,late_rate,overtime_hours,line_1_load,line_2_load,line_3_load,"
               "revenue,production_cost,labor_cost,penalty,initial_ms,npsa_ms,total_ms,"
-              "npsa_iterations,neighbor_evaluations\n";
+              "npsa_iterations,neighbor_evaluations,after_move_profit,after_insertion_profit,"
+              "move_improvements,insertion_rounds,swap_improvements\n";
     for (const auto& record : records) {
         const auto& result = record.finalEvaluation;
         output << record.experiment << ',' << record.run << ',' << record.seed << ','
@@ -134,7 +159,9 @@ void ResultWriter::writeSummary(
                << result.laborCost << ',' << result.penalty << ','
                << record.initialGenerationMilliseconds << ',' << record.npsaMilliseconds << ','
                << record.totalMilliseconds << ',' << record.npsaIterations << ','
-               << record.neighborEvaluations << '\n';
+               << record.neighborEvaluations << ',';
+        writeNpsaStages(output, record.stages);
+        output << '\n';
     }
 }
 

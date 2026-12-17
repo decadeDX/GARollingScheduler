@@ -9,6 +9,7 @@
 
 namespace npsa {
 
+// 随机打乱订单并逐单分配产线，供实验 E5 观察 N-PSA 从随机方案出发能改善多少。
 inline Schedule generateRandomSchedule(const std::size_t orderCount, const std::uint32_t seed) {
     std::mt19937 random(seed);
     std::vector<int> permutation(orderCount);

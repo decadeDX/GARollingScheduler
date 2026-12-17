@@ -8,6 +8,7 @@
 # Generated datasets and experiment output
 /datasets/dataset_*.csv
 /datasets/manifest.csv
+/datasets/dynamic/
 /results/
 
 # Local manuscript and reproduction archive

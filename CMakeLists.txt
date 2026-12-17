@@ -22,6 +22,13 @@ add_executable(NPSA apps/experiment/main.cpp)
 target_include_directories(NPSA PRIVATE apps)
 target_link_libraries(NPSA PRIVATE npsa_core)
 
+add_executable(NPSA_orthogonal apps/orthogonal/main.cpp)
+target_link_libraries(NPSA_orthogonal PRIVATE npsa_core)
+if(MINGW)
+    target_link_options(NPSA_orthogonal PRIVATE -static)
+endif()
+install(TARGETS NPSA_orthogonal RUNTIME DESTINATION .)
+
 add_executable(NPSA_dataset_generator apps/dataset/main.cpp)
 target_include_directories(NPSA_dataset_generator PRIVATE apps)
 target_link_libraries(NPSA_dataset_generator PRIVATE npsa_core)
@@ -51,7 +58,11 @@ if(BUILD_TESTING)
              --output "${CMAKE_CURRENT_BINARY_DIR}/stress-test")
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
-        set_tests_properties(rolling_experiment rolling_stress PROPERTIES FIXTURES_SETUP rolling_csv)
+        add_test(NAME orthogonal_runner COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_orthogonal.py" "$<TARGET_FILE:NPSA_orthogonal>")
+        add_test(NAME rolling_dataset COMMAND NPSA_dataset_generator --dynamic --orders 90
+                 --count 1 --seed 20261207 --output "${CMAKE_CURRENT_BINARY_DIR}/dataset-test")
+        set_tests_properties(rolling_experiment rolling_stress rolling_dataset PROPERTIES FIXTURES_SETUP rolling_csv)
         add_test(NAME rolling_results COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify.py" "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(rolling_results PROPERTIES FIXTURES_REQUIRED rolling_csv)

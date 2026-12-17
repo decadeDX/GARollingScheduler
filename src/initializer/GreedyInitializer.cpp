@@ -15,6 +15,7 @@ Schedule GreedyInitializer::generate(const std::vector<Order>& orders) const {
     std::vector<int> unassigned(orders.size());
     std::iota(unassigned.begin(), unassigned.end(), 0);
 
+    // 每轮比较所有可插入的订单和位置，只采纳当前利润最高的一次插入，直到队列覆盖全部订单。
     while (!unassigned.empty()) {
         double bestProfit = -std::numeric_limits<double>::infinity();
         Schedule bestSchedule;

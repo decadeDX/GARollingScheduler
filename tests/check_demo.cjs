@@ -1,0 +1,92 @@
+// 可选的浏览器测试。通过本机演示服务运行真实仿真，检查图表联动、筛选和结算。
+const assert = require('node:assert/strict')
+const {spawn} = require('node:child_process')
+const {once} = require('node:events')
+const {chromium} = require('playwright')
+
+async function check() {
+  const server = spawn(process.argv[2], ['--no-browser'], {windowsHide: true})
+  let browser
+  try {
+    const url = String((await once(server.stdout, 'data'))[0]).trim()
+    browser = await chromium.launch({channel: 'chrome', headless: true})
+    const page = await browser.newPage({viewport: {width: 1366, height: 768}})
+    page.setDefaultTimeout(12000)
+    const errors = []
+    page.on('pageerror', e => errors.push(e.message))
+    await page.goto(url)
+    assert.equal(await page.locator('#mode').count(), 1, 'strategy selector')
+    await page.waitForSelector('#results:visible')
+    assert.equal(await page.locator('.lane').count(), 6)
+    assert.equal(await page.locator('#mode').inputValue(), 'both')
+    assert.doesNotMatch(await page.title(), /N-PSA/)
+    await page.selectOption('#days', '3')
+    assert.equal(await page.locator('.bar[aria-pressed=true]').count(), 2, 'default focus visible on both charts')
+    await page.click('#rolling .bar[data-id="39"]')
+    assert.equal(await page.locator('.bar[aria-pressed=true]').count(), 2)
+    assert.match(await page.innerText('#detail'), /提前 12 小时/)
+    await page.selectOption('#filter', 'moved')
+    assert.equal(await page.locator('#ordersList option').count(), 12)
+    assert(await page.evaluate(() => document.querySelector('#status').getBoundingClientRect().bottom <= innerHeight),
+      'order comparison fits a 1366 × 768 projector')
+    await page.selectOption('#filter', 'new')
+    assert.equal(await page.locator('#ordersList option').count(), 18)
+    await page.selectOption('#filter', 'all')
+    await page.selectOption('#ordersList', '40')
+    await page.click('#details [data-day="2"]')
+    assert.equal(await page.inputValue('#days'), '2')
+    assert.equal(await page.inputValue('#ordersList'), '40')
+    for (const mode of ['fixed', 'rolling']) {
+      await page.selectOption('#mode', mode)
+      assert.equal(await page.locator('.lane').count(), 3)
+    }
+    await page.selectOption('#mode', 'both')
+    await page.click('#settle')
+    assert.match(await page.innerText('#metrics'), /\+137/)
+    assert.match(await page.innerText('#settlement'), /99,886/)
+    assert.match(await page.innerText('#settlement'), /100,023/)
+    await page.selectOption('#filter', 'saved')
+    assert.deepEqual(await page.locator('#ordersList option').evaluateAll(xs => xs.map(x => +x.value).sort()), [40, 83])
+    await page.selectOption('#filter', 'lost')
+    assert.equal(await page.inputValue('#ordersList'), '68')
+    await page.click('#cases')
+    assert.equal(await page.inputValue('#filter'), 'different')
+    assert.equal(await page.locator('.bar[aria-pressed=true]').count(), 2)
+    await page.setViewportSize({width:390, height:844})
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await page.click('#next')
+    assert.equal(await page.inputValue('#days'), '0')
+    await page.setViewportSize({width:1366, height:768})
+    for (const [count, data, ga, pattern] of [['60','306001','1360011',/-100/], ['1','0','0',/持平/]]) {
+      await page.fill('#count', count)
+      await page.fill('#seedInput', data)
+      await page.fill('#algorithmSeed', ga)
+      await page.click('#run')
+      await page.waitForSelector('#run:enabled')
+      if (count === '60') {
+        await page.selectOption('#days', '5')
+        assert.match(await page.innerText('#rolling'), /已全部完工/)
+        assert.equal(await page.locator('#rolling .bar').count(), 0)
+        assert(await page.locator('#fixed .bar').count() > 0)
+      }
+      await page.click('#settle')
+      assert.match(await page.innerText('#metrics'), pattern)
+    }
+    await page.click('#random')
+    await page.waitForSelector('#run:enabled')
+    assert.equal(await page.inputValue('#days'), '0')
+    assert.equal(await page.inputValue('#count'), '1')
+    await page.click('#sample')
+    await page.waitForSelector('#run:enabled')
+    assert.equal(await page.inputValue('#count'), '90')
+    await page.click('#settle')
+    assert.match(await page.innerText('#metrics'), /\+137/)
+    assert.deepEqual(errors, [])
+    console.log('Demo comparison browser tests passed')
+  } finally {
+    if (browser) await browser.close()
+    server.kill()
+  }
+}
+
+check().catch(e => { console.error(e); process.exitCode = 1 })

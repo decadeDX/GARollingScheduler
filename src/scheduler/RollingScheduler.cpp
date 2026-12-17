@@ -52,7 +52,8 @@ NPSAResult solveDay(
 }  // namespace
 
 RollingResult RollingScheduler::run(
-    std::vector<Order> events, const Strategy strategy, const std::uint32_t seed) const {
+    std::vector<Order> events, const Strategy strategy, const std::uint32_t seed,
+    const PlanPolicy policy) const {
     if (!std::isfinite(config_.hoursPerDay) || config_.hoursPerDay <= 0.0) {
         throw std::invalid_argument("Planning day must be positive");
     }
@@ -68,6 +69,7 @@ RollingResult RollingScheduler::run(
     std::vector<OrderTiming> timings;
     std::size_t next = 0;
     bool unfinished = false;
+    // 仿真时钟每轮前进一个计划日。即使新单已全部到达，也要继续推进到最后一单完工。
     for (double time = 0; next < events.size() || unfinished; time += config_.hoursPerDay) {
         // 仿真按日归集到达事件，求解器只能看到已入池订单。
         while (next < events.size() && events[next].arrivalTime <= time) {
@@ -78,6 +80,7 @@ RollingResult RollingScheduler::run(
         day.time = time;
         SchedulingState state;
         state.currentTime = time;
+        // local 只装本轮要优化的订单。例：订单池下标 2、5 对应本轮编号 0、1，poolIndices 保存 [2, 5]。
         std::vector<Order> local;
         std::vector<std::size_t> poolIndices;
         unfinished = false;
@@ -89,13 +92,20 @@ RollingResult RollingScheduler::run(
             if (status != OrderStatus::Completed) {
                 unfinished = true;
             }
-            if (status == OrderStatus::Pending || status == OrderStatus::Scheduled) {
+            // 两种策略都接收新单。滚动调度还会把已排队但未开工的旧单交回求解器。
+            if (status == OrderStatus::Pending ||
+                (policy == PlanPolicy::Rolling && status == OrderStatus::Scheduled)) {
                 poolIndices.push_back(i);
                 local.push_back(order);
                 local.back().id = static_cast<int>(local.size() - 1);
                 continue;
             }
-            // 入池先后与完工先后可能不同，只继承该线最近一笔已开工任务。
+            // 固定计划逐单保留本轮起仍需加工的区间，避免把两单之间的空闲时间算进工资。
+            if (policy == PlanPolicy::Fixed && status != OrderStatus::Completed) {
+                state.committed.push_back({timing.productionLine, std::max(time, timing.startTime),
+                                           timing.completionTime});
+            }
+            // 滚动重排继承最近的已开工任务，固定计划继承整条已发布队列的末项。
             auto& line = state.lines[timing.productionLine];
             if (timing.completionTime > line.availableTime) {
                 line.availableTime = timing.completionTime;
@@ -106,6 +116,7 @@ RollingResult RollingScheduler::run(
         if (!local.empty()) {
             auto optimized = solveDay(config_, state, local, strategy, seed);
             day.convergence = std::move(optimized.convergence);
+            // 按映射把本轮开工、完工时间写回原订单。没参与本次求解的在制单和已完成订单保持原记录。
             for (std::size_t i = 0; i < local.size(); ++i) {
                 timings[poolIndices[i]] = optimized.evaluation.orderTimings[i];
             }
@@ -114,6 +125,7 @@ RollingResult RollingScheduler::run(
         result.days.push_back(std::move(day));
     }
     result.orders = pool.orders();
+    // 同一笔订单可能出现在多天的预测中。只用最终执行记录结算一次，不能累加各轮预测利润。
     result.actual = ScheduleEvaluator(config_).settle(result.orders, timings);
     return result;
 }

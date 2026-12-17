@@ -11,7 +11,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <utility>
 
 #include "DemoPage.h"
 #include "scheduler/RollingScheduler.h"
@@ -22,22 +21,10 @@ namespace {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 
-std::string simulate(const int count, const std::uint32_t seed) {
-    npsa::Config config;
-    config.orderCount = count;
-    auto events = npsa::DataGenerator::generateDynamicOrders(config, seed);
-    const auto result = npsa::RollingScheduler(config).run(
-        std::move(events), npsa::Strategy::GaNpsa, seed);
-
-    // 仅传递绘图所需的数值和固定状态名，不向磁盘写入每次运行的结果。
-    std::ostringstream out;
-    out << std::fixed << "{\"orders\":[";
-    for (std::size_t i = 0; i < result.orders.size(); ++i) {
-        const auto& o = result.orders[i];
-        out << (i ? ",[" : "[") << o.id << ',' << o.productType + 1 << ','
-            << o.quantity << ',' << o.dueTime << ']';
-    }
-    out << "],\"days\":[";
+// 分别保留两种策略的调度前状态与调度后排程。最后一个快照是全部订单完工后的执行记录。
+void writeRun(std::ostream& out, const npsa::RollingResult& result) {
+    out << "{\"days\":[";
+    // 每天只发送当时已入池订单的状态和排程。页面用订单编号关联产品、件数和交期。
     for (std::size_t d = 0; d < result.days.size(); ++d) {
         const auto& day = result.days[d];
         out << (d ? ",[" : "[");
@@ -50,10 +37,41 @@ std::string simulate(const int count, const std::uint32_t seed) {
         out << ']';
     }
     const auto& a = result.actual;
-    out << "],\"total\":{\"seed\":" << seed << ",\"final_profit\":" << a.profit
+    out << "],\"total\":{\"final_profit\":" << a.profit
         << ",\"revenue\":" << a.revenue << ",\"production_cost\":" << a.productionCost
         << ",\"labor_cost\":" << a.laborCost << ",\"penalty\":" << a.penalty
+        << ",\"overtime_hours\":" << a.overtimeHours
         << ",\"late_orders\":" << a.lateOrderCount << "}}";
+}
+
+std::string simulate(const int count, const std::uint32_t dataSeed, const std::uint32_t algorithmSeed) {
+    // 论文表 5 的单独 GA 第 16 组。显式固定全部参数，避免受其他实验默认值影响。
+    npsa::Config config;
+    config.orderCount = count;
+    config.gaPopulationSize = 200;
+    config.gaGenerations = 300;
+    config.gaCrossoverProbability = 0.80;
+    config.gaPermutationMutationProbability = 0.15;
+    config.gaAssignmentMutationProbability = 0.20;
+    config.gaEliteCount = 4;
+    config.gaTournamentSize = 3;
+
+    // 只生成一次订单。run 按值接收事件，两次求解各自维护订单池和冻结记录。
+    const auto events = npsa::DataGenerator::generateDynamicOrders(config, dataSeed);
+    const npsa::RollingScheduler scheduler(config);
+    std::ostringstream out;
+    out << std::fixed << "{\"strategy\":\"GA\",\"trial\":16,\"dataSeed\":" << dataSeed
+        << ",\"algorithmSeed\":" << algorithmSeed << ",\"orders\":[";
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        const auto& o = events[i];
+        out << (i ? ",[" : "[") << o.id << ',' << o.productType + 1 << ','
+            << o.quantity << ',' << o.dueTime << ']';
+    }
+    out << "],\"fixed\":";
+    writeRun(out, scheduler.run(events, npsa::Strategy::Ga, algorithmSeed, npsa::PlanPolicy::Fixed));
+    out << ",\"rolling\":";
+    writeRun(out, scheduler.run(events, npsa::Strategy::Ga, algorithmSeed, npsa::PlanPolicy::Rolling));
+    out << '}';
     return out.str();
 }
 
@@ -138,18 +156,28 @@ void handle(const SOCKET client, const std::string& host, Clock::time_point& dea
         return reply(client, "404 Not Found");
     }
     constexpr std::string_view prefix = "POST /simulate?count=";
-    const auto split = route.find("&seed=");
-    std::uint32_t count{}, seed{};
+    constexpr std::string_view seedMarker = "&seed=";
+    constexpr std::string_view algorithmMarker = "&algorithmSeed=";
+    const auto split = route.find(seedMarker);
+    std::uint32_t count{}, seed{}, algorithmSeed{};
     if (!route.starts_with(prefix) || split == route.npos
         || !parseUnsigned(route.substr(prefix.size(), split - prefix.size()), count)
-        || count < 1 || count > 300 || !parseUnsigned(route.substr(split + 6), seed)) {
+        || count < 1 || count > 300) {
+        return reply(client, "400 Bad Request", "Invalid count");
+    }
+    const auto seeds = route.substr(split + seedMarker.size());
+    const auto algorithm = seeds.find(algorithmMarker);
+    if (!parseUnsigned(seeds.substr(0, algorithm), seed)
+        || (algorithm != seeds.npos && !parseUnsigned(seeds.substr(algorithm + algorithmMarker.size()), algorithmSeed))) {
         return reply(client, "400 Bad Request", "Invalid count or seed");
     }
-    const auto data = simulate(static_cast<int>(count), seed);
+    // 兼容只有 seed 的旧请求，此时数据生成与算法使用同一个种子。
+    const auto data = simulate(static_cast<int>(count), seed, algorithm == route.npos ? seed : algorithmSeed);
     deadline = Clock::now() + 5min;
     reply(client, "200 OK", data, "application/json");
 }
 
+// 演示服务只在本机监听。浏览器定期发送心跳，超过等待期限后服务结束。
 void serve(const SOCKET listener, const bool noBrowser) {
     sockaddr_in address{};
     address.sin_family = AF_INET;
@@ -210,7 +238,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR args, int) {
     } catch (const std::exception& e) {
         status = 1;
         if (!noBrowser) {
-            MessageBoxA(nullptr, e.what(), "NPSA Demo", MB_OK | MB_ICONERROR);
+            MessageBoxA(nullptr, e.what(), "GA Demo", MB_OK | MB_ICONERROR);
         }
     }
     closesocket(listener);

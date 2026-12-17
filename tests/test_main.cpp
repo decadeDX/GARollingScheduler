@@ -270,6 +270,46 @@ void testBacklogAtEight() {
     }
 }
 
+void testFixedPlan() {
+    npsa::Config config;
+    const npsa::RollingScheduler scheduler(config);
+    std::vector<npsa::Order> events;
+    for (int i = 0; i < 7; ++i) {
+        events.push_back({i, 0, 1200, 15, 8, i < 4 ? 0.0 : 1.0, 0,
+                          i < 3 ? 24.0 : i == 3 ? 96.0 : 48.0, 24});
+    }
+    const auto fixed = scheduler.run(events, npsa::Strategy::Ga, 14, npsa::PlanPolicy::Fixed);
+    require(fixed.days[0].timings.size() == 4, "no lookahead");
+    const auto& day = fixed.days[1];
+    requireNear(day.timings[3].startTime, 24, "fixed preserves prior backlog");
+    require(day.timings[3].productionLine == fixed.days[0].timings[3].productionLine, "fixed line");
+    require(fixed.actual.lateOrderCount == 1, "fixed backlog delays one urgent order");
+    requireNear(fixed.actual.laborCost, 5600, "fixed accounting");
+
+    // 对同一批订单分别运行两种策略，首日排程一致。次日只有滚动策略可以给紧急单让位。
+    const auto rolling = scheduler.run(events, npsa::Strategy::Ga, 14, npsa::PlanPolicy::Rolling);
+    for (int i = 0; i < 4; ++i) {
+        const auto& a = fixed.days.front().timings[i];
+        const auto& b = rolling.days.front().timings[i];
+        require(a.productionLine == b.productionLine, "paired first day line");
+        requireNear(a.startTime, b.startTime, "paired first day start");
+    }
+    requireNear(rolling.days[1].timings[3].startTime, 48, "rolling makes room for urgent orders");
+    requireNear(fixed.days[1].timings[3].startTime, 24, "rolling cannot mutate fixed plan");
+    requireNear(rolling.actual.profit - fixed.actual.profit, 1800, "one late penalty avoided");
+
+    npsa::SchedulingState state;
+    state.currentTime = 24;
+    state.lines[0] = {34, 0, -1};
+    state.committed = {{0,24,25},{0,32,34}};
+    const npsa::ScheduleEvaluator evaluator(config, state);
+    npsa::Schedule plan;
+    plan.lines[0].push_back(0);
+    const auto eval = evaluator.evaluate(plan, {{0,0,50,15,8,0,24,48,1}});
+    requireNear(eval.orderTimings[0].startTime, 34, "append after last commitment");
+    requireNear(eval.laborCost, 100, "gaps in fixed plan excluded from wages");
+}
+
 void testDynamicData() {
     const npsa::Config config;
     const auto orders = npsa::DataGenerator::generateDynamicOrders(config, 42);
@@ -282,7 +322,29 @@ void testDynamicData() {
                 "generated deadline one to three days after release");
         requireNear(std::fmod(order.dueTime, 24), 0, "08:00 deadline");
     }
-    require(batches == std::array<int, 5>{10, 5, 5, 5, 5}, "five arrival batches");
+    require(batches == std::array<int, 5>{5, 6, 8, 6, 5}, "30 contracts across five days");
+    for (const auto count : {60, 90}) {
+        auto scenario = config;
+        scenario.orderCount = count;
+        const auto events = npsa::DataGenerator::generateDynamicOrders(scenario, 20261207);
+        batches.fill(0);
+        std::array<int, 5> pieces{};
+        for (const auto& order : events) {
+            const int day = static_cast<int>(order.releaseTime / 24);
+            ++batches.at(day);
+            pieces.at(day) += order.quantity;
+            require(order.quantity >= 50 && order.quantity <= 300, "contract size in pieces");
+            requireNear(order.processingTime, order.quantity / 50.0, "hours based on pieces");
+            const double sinceOpening = order.arrivalTime - (order.releaseTime - 24);
+            require(sinceOpening > 0 && sinceOpening <= 12, "arrive during prior business day");
+        }
+        if (count == 60) {
+            require(batches == std::array<int, 5>{11, 12, 16, 12, 9}, "medium demand");
+        } else {
+            require(batches == std::array<int, 5>{16, 18, 24, 18, 14}, "midweek replenishment");
+            require(pieces[2] > 3 * 24 * 50, "peak day exceeds three-line capacity in this case");
+        }
+    }
 }
 
 void testInvalidAndIdleDays() {
@@ -321,6 +383,7 @@ int main() {
     testArrivalIsolation();
     testFrozenOrders();
     testBacklogAtEight();
+    testFixedPlan();
     testDynamicData();
     testInvalidAndIdleDays();
     std::cout << "All tests passed.\n";

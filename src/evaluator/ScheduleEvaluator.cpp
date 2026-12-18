@@ -12,26 +12,30 @@ constexpr double kEpsilon = 1e-9;
 
 }  // namespace
 
+// 每轮求解保存一份现场快照，多次评价候选方案时不会推进仿真时钟。
 ScheduleEvaluator::ScheduleEvaluator(const Config& config, const SchedulingState state)
     : config_(config), state_(state) {}
 
+// GA 和 N-PSA 比较完整排程，任何漏单都应使评价失败。
 EvaluationResult ScheduleEvaluator::evaluate(
     const Schedule& schedule,
     const std::vector<Order>& orders) const {
     return evaluateImpl(schedule, orders, true);
 }
 
+// 贪心算法逐单构造排程，当前尚未选中的订单暂不参与收入、工资和延期率计算。
 EvaluationResult ScheduleEvaluator::evaluatePartial(
     const Schedule& schedule,
     const std::vector<Order>& orders) const {
     return evaluateImpl(schedule, orders, false);
 }
 
+// 按本轮订单下标统计出现次数。编号有效且无重复时，用总数即可判断是否覆盖全部订单。
 bool ScheduleEvaluator::isValid(
     const Schedule& schedule,
     const std::size_t orderCount,
     const bool requireAllOrders) const {
-    // 完整排程必须覆盖每一单。构造中的部分排程允许缺单，两种情况都禁止编号越界或重复加工。
+    // 完整排程必须覆盖每一单，部分排程仅允许缺单，两者都禁止越界或重复。
     std::vector<int> occurrences(orderCount, 0);
     std::size_t scheduledCount = 0;
     for (const auto& line : schedule.lines) {
@@ -48,22 +52,26 @@ bool ScheduleEvaluator::isValid(
     return !requireAllOrders || scheduledCount == orderCount;
 }
 
+// 将有序队列转换为各单的执行区间和预测利润，供不同求解算法比较。
 EvaluationResult ScheduleEvaluator::evaluateImpl(
     const Schedule& schedule,
     const std::vector<Order>& orders,
     const bool requireAllOrders) const {
+    // 1. 在用订单编号访问数组前，先按完整或部分排程的要求校验队列。
     if (!isValid(schedule, orders.size(), requireAllOrders)) {
         throw std::invalid_argument("Schedule contains an invalid, duplicate, or missing order");
     }
 
     EvaluationResult result;
+    // 结果始终按输入订单下标索引，便于从局部排程写回订单池。
     result.orderTimings.resize(orders.size());
-    // 固定计划已锁定的加工区间也占用工时，需与本轮新增任务合并计算工资。
+    // 2. 固定计划逐段带入承诺的剩余工时。复制后再追加候选区间，避免影响下一次评价。
     auto processingIntervals = state_.committed;
     for (const auto& interval : processingIntervals) {
         result.lineLoads[interval.lineIndex] += interval.end - interval.start;
     }
 
+    // 3. 三条线独立推进。空闲线不能早于当前调度点开工，忙碌线要等已保留队列结束。
     for (int lineIndex = 0; lineIndex < Schedule::kLineCount; ++lineIndex) {
         const auto& line = state_.lines[lineIndex];
         double previousCompletion = std::max(state_.currentTime, line.availableTime);
@@ -74,6 +82,7 @@ EvaluationResult ScheduleEvaluator::evaluateImpl(
             processingIntervals.push_back({lineIndex, state_.currentTime, previousCompletion});
             result.lineLoads[lineIndex] += previousCompletion - state_.currentTime;
         }
+        // 4. 沿当前产线的队列依次推算，上一单的完工时间和产品类型约束下一单。
         for (const int orderId : schedule.lines[lineIndex]) {
             const auto& order = orders[orderId];
             // 按队列尽早开工，既要等上一单结束，也要等本单达到可排产时刻。
@@ -98,6 +107,7 @@ EvaluationResult ScheduleEvaluator::evaluateImpl(
         }
     }
 
+    // 5. 部分排程只用已排订单数计算延期率，不能直接用输入订单总数。
     std::size_t scheduledCount = 0;
     for (const auto& line : schedule.lines) {
         scheduledCount += line.size();
@@ -106,6 +116,7 @@ EvaluationResult ScheduleEvaluator::evaluateImpl(
     return result;
 }
 
+// 按订单池下标匹配最终执行记录，直接使用已执行的起止时间，避免从零重新排产。
 EvaluationResult ScheduleEvaluator::settle(
     const std::vector<Order>& orders,
     const std::vector<OrderTiming>& executed) const {
@@ -120,6 +131,7 @@ EvaluationResult ScheduleEvaluator::settle(
         if (timing.productionLine < 0 || timing.productionLine >= Schedule::kLineCount) {
             throw std::invalid_argument("Order has no valid execution line");
         }
+        // 按原合同交期复核延期，避免沿用历史快照中的预测标记。
         timing.late = timing.completionTime > orders[i].dueTime + kEpsilon;
         accountOrder(result, orders[i], timing);
         intervals.push_back({timing.productionLine, timing.startTime, timing.completionTime});
@@ -128,6 +140,7 @@ EvaluationResult ScheduleEvaluator::settle(
     return result;
 }
 
+// 核算一笔订单。先累计工时与合同金额，工资留到同线同日的工时合并后计算。
 void ScheduleEvaluator::accountOrder(
     EvaluationResult& result, const Order& order, const OrderTiming& timing) const {
     result.lineLoads[timing.productionLine] += order.processingTime;
@@ -141,6 +154,7 @@ void ScheduleEvaluator::accountOrder(
     }
 }
 
+// 扣除工资、生产成本和罚款，空排程的延期率约定为 0。
 void ScheduleEvaluator::finalize(
     EvaluationResult& result, const std::vector<ProcessingInterval>& intervals,
     const std::size_t scheduledCount) const {
@@ -152,11 +166,13 @@ void ScheduleEvaluator::finalize(
         : static_cast<double>(result.lateOrderCount) / static_cast<double>(scheduledCount);
 }
 
+// 换产边界从首日 08:00 起算。先减去容差，避免恰在边界时误等一个周期。
 double ScheduleEvaluator::alignToSwitchBoundary(const double time) const {
     return std::ceil((time - kEpsilon) / config_.switchBoundaryHours)
         * config_.switchBoundaryHours;
 }
 
+// 返回总工资（元）。计薪按块向上取整，overtimeHours 只累计超出正常额度的实际小时数。
 double ScheduleEvaluator::calculateLaborCost(
     const std::vector<ProcessingInterval>& processingIntervals,
     double& overtimeHours) const {
@@ -170,6 +186,7 @@ double ScheduleEvaluator::calculateLaborCost(
             const double dayEnd = (dayIndex + 1) * config_.hoursPerDay;
             // 本次最多累计到下一次 08:00。若订单尚未完成，下一轮继续累计剩余工时。
             const double segmentEnd = std::min(interval.end, dayEnd);
+            // 同一天不同线使用不同键，避免把两条线的工时合并后共享正常工资额度。
             const long long key = dayIndex * Schedule::kLineCount + interval.lineIndex;
             dailyHours[key] += segmentEnd - cursor;
             cursor = segmentEnd;

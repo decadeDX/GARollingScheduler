@@ -22,6 +22,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+// 将单个求解阶段的起止时刻差换算为毫秒，便于分别比较初始化和局部搜索。
 double elapsedMilliseconds(const Clock::time_point start, const Clock::time_point end) {
     return std::chrono::duration<double, std::milli>(end - start).count();
 }
@@ -48,6 +49,7 @@ ExperimentRecord createWithoutNpsa(
     return record;
 }
 
+// 保留局部搜索前后的两份方案，按阶段汇总计时，供静态实验计算利润改进量。
 ExperimentRecord createWithNpsa(
     std::string experiment,
     const int run,
@@ -75,6 +77,7 @@ ExperimentRecord createWithNpsa(
     return record;
 }
 
+// 打印本次静态运行的初始和最终利润、增利次数及邻域评价次数。
 void printRecord(const ExperimentRecord& record) {
     std::cout << record.experiment << " run=" << record.run
               << " initial=" << record.initialEvaluation.profit
@@ -93,16 +96,19 @@ void runDynamic(const Config& config, const ExperimentOptions& options) {
     // 各组共用订单流和当轮算法种子。策略对比只改变未开工旧单能否重排。
     for (int run = 0; run < options.runs; ++run) {
         const auto seed = options.baseSeed + static_cast<std::uint32_t>(run);
+        // 每次调用从空订单池重新仿真，输出最终执行利润，避免把逐日预测重复计入。
         const auto simulate = [&](Strategy strategy, const char* name, PlanPolicy policy = PlanPolicy::Rolling) {
             records.push_back({name, run + 1, seed, scheduler.run(events, strategy, seed, policy), policy});
             std::cout << name << " run=" << run + 1
                       << " actual=" << records.back().result.actual.profit << '\n';
         };
+        // 对照实验固定使用 GA，只改变已排未开工的订单能否重新进入求解器。
         if (compare) {
             simulate(Strategy::Ga, "E2_GA");
             simulate(Strategy::Ga, "Fixed", PlanPolicy::Fixed);
             continue;
         }
+        // 常规动态实验运行 E1、E2、E5，扩展模式插入两组以贪心或 GA 为起点的局部搜索。
         simulate(Strategy::Greedy, "E1_Global_Greedy");
         simulate(Strategy::Ga, "E2_GA");
         if (extended) {
@@ -118,8 +124,10 @@ void runDynamic(const Config& config, const ExperimentOptions& options) {
 
 }  // namespace
 
+// 保存本批实验的参数副本，保证各策略使用相同的生产与成本规则。
 ExperimentRunner::ExperimentRunner(Config config) : config_(std::move(config)) {}
 
+// 动态模式逐日求解，静态模式直接对已知的整批订单运行五种算法。
 void ExperimentRunner::run(const ExperimentOptions& options) const {
     if (options.mode != ExperimentMode::Static) {
         runDynamic(config_, options);
@@ -189,6 +197,7 @@ void ExperimentRunner::run(const ExperimentOptions& options) const {
             elapsedMilliseconds(start, end)));
         printRecord(records.back());
 
+        // E4 使用与本轮 E2 相同的种子再次生成 GA 排程，再单独计时局部搜索。
         start = Clock::now();
         auto gaForNpsa = ga.generate(orders, seed);
         end = Clock::now();

@@ -4,6 +4,7 @@
 
 namespace npsa {
 
+// 固定分线，枚举单笔订单在原队列内的移动。不同移动可能得到相同排列，仍分别交给 visitor。
 void NeighborhoodOperator::forEachSameLineInsertion(
     const Schedule& schedule,
     const Visitor& visitor) {
@@ -26,6 +27,7 @@ void NeighborhoodOperator::forEachSameLineInsertion(
     }
 }
 
+// 改变一笔订单的归属产线，保留其余订单之间的相对次序。
 void NeighborhoodOperator::forEachCrossLineInsertion(
     const Schedule& schedule,
     const Visitor& visitor) {
@@ -41,6 +43,7 @@ void NeighborhoodOperator::forEachCrossLineInsertion(
                 for (std::size_t targetPosition = 0;
                      targetPosition <= schedule.lines[targetLine].size();
                      ++targetPosition) {
+                    // 每个目标位置都从原始排程重新复制，前一次尝试不会改变源订单的位置。
                     Schedule neighbor = schedule;
                     const int orderId = neighbor.lines[sourceLine][sourcePosition];
                     neighbor.lines[sourceLine].erase(
